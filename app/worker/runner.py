@@ -34,7 +34,9 @@ from app.worker.scheduler import (
     LaneLimiter,
     Planner,
     category_limits,
-    next_utc_midnight,
+    next_hour_boundary,
+    next_quota_reset,
+    quota_day_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,9 @@ logger = logging.getLogger(__name__)
 JANITOR_INTERVAL_S = 60.0
 MAX_SLEEP_CHUNK_S = 900.0
 LANE_ERROR_BACKOFF_S = 5.0
+# Free-tier RPD is 20 per model. Spread it over four hourly batches instead of
+# spending the whole day's allowance in the first few minutes.
+REQUESTS_PER_HOUR = 5
 LANE_RESTART_BASE_S = 5.0
 LANE_RESTART_MAX_S = 300.0
 
@@ -166,10 +171,15 @@ class GenerationRunner:
     ) -> None:
         at_risk_logged = False
         quota_logged_for_day: str | None = None
+        hour_key: str | None = None
+        calls_this_hour = 0
 
         while not stop.is_set():
             try:
                 now = datetime.now(UTC)
+                if now.strftime("%Y-%m-%dT%H") != hour_key:
+                    hour_key = now.strftime("%Y-%m-%dT%H")
+                    calls_this_hour = 0
                 plan = await self.planner.plan(limits, now)
 
                 if plan.remaining == 0:
@@ -193,10 +203,10 @@ class GenerationRunner:
                 if not plan.should_work:
                     # Today's cap is reached. Sleep until UTC midnight so a restart
                     # cannot overshoot the provider's daily quota.
-                    seconds = (next_utc_midnight(now) - now).total_seconds() + 5
+                    seconds = (next_quota_reset(now) - now).total_seconds() + 5
                     logger.info(
-                        "%s lane: daily cap reached (%s/%s). Sleeping until next UTC day "
-                        "(remaining %s, %s days left).",
+                        "%s lane: daily cap reached (%s/%s). Sleeping until Gemini's "
+                        "Pacific-midnight quota reset (remaining %s, %s days left).",
                         limits.category,
                         plan.done_today,
                         plan.target_today,
@@ -206,7 +216,7 @@ class GenerationRunner:
                     await sleep_or_stop(stop, seconds)
                     continue
 
-                day = now.strftime("%Y-%m-%d")
+                day = quota_day_key(now)
                 try:
                     await limiter.acquire(now)
                     quota_logged_for_day = None
@@ -214,12 +224,12 @@ class GenerationRunner:
                     if quota_logged_for_day != day:
                         logger.warning(
                             "%s lane: provider daily cap (%s) reached; resuming after "
-                            "UTC midnight.",
+                            "the Pacific-midnight quota reset.",
                             limits.category,
                             limits.requests_per_day,
                         )
                         quota_logged_for_day = day
-                    seconds = (next_utc_midnight(now) - now).total_seconds() + 5
+                    seconds = (next_quota_reset(now) - now).total_seconds() + 5
                     await sleep_or_stop(stop, seconds)
                     continue
 
@@ -246,6 +256,25 @@ class GenerationRunner:
                     limiter.pause(outcome.delay_s)
                 elif outcome.status in {"retry", "failed"}:
                     logger.debug("%s lane outcome: %s", limits.category, outcome.status)
+
+                if outcome.sent:
+                    calls_this_hour += 1
+                    if calls_this_hour >= REQUESTS_PER_HOUR:
+                        boundary = next_hour_boundary(datetime.now(UTC))
+                        seconds = max(
+                            0.0, (boundary - datetime.now(UTC)).total_seconds()
+                        )
+                        logger.info(
+                            "%s lane: sent %s requests this hour; sleeping %.0f min "
+                            "until %s.",
+                            limits.category,
+                            calls_this_hour,
+                            seconds / 60,
+                            boundary.strftime("%Y-%m-%d %H:%M UTC"),
+                        )
+                        await sleep_or_stop(stop, seconds)
+                        hour_key = None
+                        calls_this_hour = 0
             except asyncio.CancelledError:
                 raise
             except Exception:

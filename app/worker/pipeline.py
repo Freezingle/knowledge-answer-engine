@@ -45,6 +45,9 @@ class Outcome:
     status: OutcomeStatus
     delay_s: float = 0.0
     error: str | None = None
+    # True when a Gemini request was actually sent. Rate-limit pacing counts these
+    # against the hourly batch; cached/idle/unsent outcomes do not.
+    sent: bool = False
 
 
 class AnswerPipeline:
@@ -131,23 +134,23 @@ class AnswerPipeline:
             # A quota rejection is not the question's fault: refund the attempt so a
             # long rate-limit window can never exhaust the job's retries.
             await self._requeue(job, str(exc), delay, now, refund_attempt=True)
-            return Outcome("rate_limited", error=str(exc), delay_s=delay)
+            return Outcome("rate_limited", error=str(exc), delay_s=delay, sent=True)
         except ConfigurationError as exc:
             # Bad key/model: block the whole lane for 15 minutes instead of failing
             # every remaining question. The job keeps its attempt (refunded).
             await quota.record_failure(now)
             delay = 900.0
             await self._requeue(job, str(exc), delay, now, refund_attempt=True)
-            return Outcome("config_error", delay_s=delay, error=str(exc))
+            return Outcome("config_error", delay_s=delay, error=str(exc), sent=True)
         except RetryableGeminiError as exc:
             await quota.record_failure(now)
             delay = retry_delay(job["attempts"], self.settings.worker_retry_base_s)
             await self._requeue(job, str(exc), delay, now)
-            return Outcome("retry", delay_s=delay, error=str(exc))
+            return Outcome("retry", delay_s=delay, error=str(exc), sent=True)
         except FatalGeminiError as exc:
             await quota.record_failure(now)
             await self._fail_job(job, str(exc), now)
-            return Outcome("failed", error=str(exc))
+            return Outcome("failed", error=str(exc), sent=True)
 
         duration_ms = round((time.perf_counter() - started) * 1000, 1)
         finished_at = datetime.now(UTC)
@@ -163,7 +166,7 @@ class AnswerPipeline:
             duration_ms,
             limits.model,
         )
-        return Outcome("success")
+        return Outcome("success", sent=True)
 
     async def _save_answer(self, job, question, result, prompt_version, duration_ms, now):
         content = result.text.strip()

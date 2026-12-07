@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from datetime import time as day_time
+from zoneinfo import ZoneInfo
 
 from pymongo.errors import DuplicateKeyError
 
@@ -43,6 +44,8 @@ from app.worker.gemini import Usage
 logger = logging.getLogger(__name__)
 
 SECONDS_PER_DAY = 86400.0
+# Gemini's free-tier daily request quotas reset at midnight Pacific time, not UTC.
+QUOTA_TIMEZONE = ZoneInfo("America/Los_Angeles")
 
 
 @dataclass(frozen=True)
@@ -128,13 +131,29 @@ def retry_delay(attempts: int, base_s: float, retry_after_s: float | None = None
     return round(ceiling * random.uniform(1.0, 1.2), 3)
 
 
-def next_utc_midnight(now: datetime) -> datetime:
-    tomorrow = (now + timedelta(days=1)).date()
-    return datetime.combine(tomorrow, day_time.min, tzinfo=UTC)
+def quota_day_key(now: datetime) -> str:
+    """The Gemini quota day (Pacific date) containing ``now``."""
+    return now.astimezone(QUOTA_TIMEZONE).strftime("%Y-%m-%d")
 
 
-def start_of_utc_day(now: datetime) -> datetime:
-    return datetime.combine(now.date(), day_time.min, tzinfo=UTC)
+def next_quota_reset(now: datetime) -> datetime:
+    """The next midnight Pacific time, as a UTC instant."""
+    local = now.astimezone(QUOTA_TIMEZONE)
+    tomorrow = local.date() + timedelta(days=1)
+    reset_local = datetime.combine(tomorrow, day_time.min, tzinfo=QUOTA_TIMEZONE)
+    return reset_local.astimezone(UTC)
+
+
+def start_of_quota_day(now: datetime) -> datetime:
+    """The start of the Pacific quota day containing ``now``, as a UTC instant."""
+    local = now.astimezone(QUOTA_TIMEZONE)
+    start_local = datetime.combine(local.date(), day_time.min, tzinfo=QUOTA_TIMEZONE)
+    return start_local.astimezone(UTC)
+
+
+def next_hour_boundary(now: datetime) -> datetime:
+    """The top of the next hour, used to space requests into hourly batches."""
+    return (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
 
 
 def days_remaining(deadline: datetime, now: datetime) -> int:
@@ -158,7 +177,7 @@ class DailyQuota:
 
     @staticmethod
     def _day_key(now: datetime) -> str:
-        return now.strftime("%Y-%m-%d")
+        return quota_day_key(now)
 
     def _id(self, now: datetime) -> str:
         return f"{self.limits.category}:{self._day_key(now)}"
@@ -289,7 +308,7 @@ class Planner:
             {
                 "question_type": limits.category,
                 "status": JOB_STATUS_DONE,
-                "finished_at": {"$gte": start_of_utc_day(now)},
+                "finished_at": {"$gte": start_of_quota_day(now)},
             }
         )
         return compute_day_plan(
