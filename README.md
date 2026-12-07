@@ -31,10 +31,13 @@ python -m app.worker.main                 # run both lanes 24/7
 Seeding is idempotent: re-running only adds questions that are not already present.
 Section D questions are skipped. `SHORT_REQUESTS_PER_DAY` / `LONG_REQUESTS_PER_DAY`
 default to the free-tier Flash limits (5 RPM / 20 RPD per model), which completes the
-short bank in ~89 days and the long bank in ~53 days. Raise them for Tier 1 to finish
-in hours. The scheduler runs each lane at that cap and logs an error if the cap cannot
-clear the remaining bank within `ANSWER_DEADLINE_DAYS` (default 90). Restarts are safe:
-request counts and job leases live in MongoDB. A crashed lane is logged and restarted
+short bank in ~89 days and the long bank in ~53 days. At the default 20 requests/day,
+each lane sends 5 requests, sleeps until the top of the next hour, and repeats for four
+batches. Daily counters follow Gemini's quota clock: they reset at **midnight Pacific
+time**, not UTC. Raise the caps for Tier 1 to finish in hours. The scheduler runs each
+lane at that cap and logs an error if the cap cannot clear the remaining bank within
+`ANSWER_DEADLINE_DAYS` (default 90). Restarts are safe: request counts and job leases
+live in MongoDB. A crashed lane is logged and restarted
 automatically; prompt files are validated before any job is processed.
 
 Master prompts are `app/prompts/short_answer.txt` and `app/prompts/long_answer.txt`
