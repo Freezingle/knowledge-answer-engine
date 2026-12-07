@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from app.worker import runner as runner_module
+from app.worker.pipeline import Outcome
 from app.worker.runner import GenerationRunner
 from app.worker.scheduler import DayPlan, category_limits
 
@@ -67,6 +68,55 @@ async def test_lane_continues_after_an_unexpected_error(settings, monkeypatch):
     )
 
     assert runner.planner.calls == 2
+
+
+async def test_lane_sleeps_between_hourly_request_batches(settings, monkeypatch):
+    stop = asyncio.Event()
+    limits = category_limits(settings)["short"]
+    sleeps: list[float] = []
+
+    class AlwaysWorkPlanner:
+        async def plan(self, lane_limits, now):
+            return DayPlan(
+                category=lane_limits.category,
+                remaining=100,
+                done_today=0,
+                target_today=20,
+                days_left=90,
+                at_risk=False,
+                projected_days=5,
+            )
+
+    class AlwaysSuccessPipeline:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def process_one(self, lane_limits, quota, now):
+            self.calls += 1
+            if self.calls >= runner_module.REQUESTS_PER_HOUR + 1:
+                stop.set()
+            return Outcome("success", sent=True)
+
+    class NoopLimiter:
+        async def acquire(self, now):
+            return None
+
+    async def fake_sleep(stop_event, seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(runner_module, "sleep_or_stop", fake_sleep)
+    runner = _runner(settings)
+    runner.planner = AlwaysWorkPlanner()
+    runner.pipeline = AlwaysSuccessPipeline()
+
+    await asyncio.wait_for(
+        runner._lane(stop, limits, quota=None, limiter=NoopLimiter()),
+        timeout=1,
+    )
+
+    assert runner.pipeline.calls == runner_module.REQUESTS_PER_HOUR + 1
+    assert len(sleeps) == 1
+    assert 0 < sleeps[0] <= 3600
 
 
 async def test_run_rejects_a_broken_prompt_before_touching_the_queue(settings, tmp_path):

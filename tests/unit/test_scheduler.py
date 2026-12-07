@@ -8,8 +8,11 @@ from app.worker.scheduler import (
     DailyQuota,
     DailyQuotaExhausted,
     compute_day_plan,
-    next_utc_midnight,
+    next_hour_boundary,
+    next_quota_reset,
+    quota_day_key,
     retry_delay,
+    start_of_quota_day,
 )
 
 
@@ -60,10 +63,35 @@ def test_no_remaining_work_means_idle():
     assert plan.target_today == 0
 
 
-def test_next_utc_midnight_is_next_day_start():
+def test_quota_reset_is_midnight_pacific():
+    # 23:59 UTC on 2026-12-07 is 15:59 PST; the quota resets at 00:00 PST.
     now = datetime(2026, 12, 7, 23, 59, tzinfo=UTC)
 
-    assert next_utc_midnight(now) == datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
+    assert next_quota_reset(now) == datetime(2026, 12, 8, 8, 0, tzinfo=UTC)
+
+
+def test_quota_day_rolls_at_pacific_midnight_not_utc():
+    # 00:05 UTC on Dec 8 is still 16:05 PST on Dec 7.
+    just_after_utc_midnight = datetime(2026, 12, 8, 0, 5, tzinfo=UTC)
+
+    assert quota_day_key(just_after_utc_midnight) == "2026-12-07"
+    assert start_of_quota_day(just_after_utc_midnight) == datetime(
+        2026, 12, 7, 8, 0, tzinfo=UTC
+    )
+    assert quota_day_key(datetime(2026, 12, 8, 8, 5, tzinfo=UTC)) == "2026-12-08"
+
+
+def test_quota_reset_tracks_daylight_saving():
+    # July is PDT (UTC-7), so midnight Pacific is 07:00 UTC.
+    now = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+
+    assert next_quota_reset(now) == datetime(2026, 7, 2, 7, 0, tzinfo=UTC)
+
+
+def test_next_hour_boundary_is_the_top_of_the_next_hour():
+    now = datetime(2026, 12, 7, 10, 34, 56, tzinfo=UTC)
+
+    assert next_hour_boundary(now) == datetime(2026, 12, 7, 11, 0, tzinfo=UTC)
 
 
 def test_retry_delay_honours_retry_after_and_caps_backoff():
@@ -125,7 +153,7 @@ def _limits(per_day: int = 2) -> CategoryLimits:
     )
 
 
-async def test_daily_quota_enforces_cap_and_resets_next_day():
+async def test_daily_quota_enforces_cap_and_resets_next_pacific_day():
     quota = DailyQuota(FakeDb(), _limits(per_day=2))
     now = datetime(2026, 12, 7, 10, tzinfo=UTC)
 
@@ -134,9 +162,12 @@ async def test_daily_quota_enforces_cap_and_resets_next_day():
     with pytest.raises(DailyQuotaExhausted):
         await quota.reserve(now)
 
-    # A new UTC day starts a fresh counter.
-    tomorrow = datetime(2026, 12, 8, 0, 5, tzinfo=UTC)
-    await quota.reserve(tomorrow)
+    # 00:05 UTC is still the same Pacific day, so the cap still applies.
+    with pytest.raises(DailyQuotaExhausted):
+        await quota.reserve(datetime(2026, 12, 8, 0, 5, tzinfo=UTC))
+
+    # After midnight Pacific (08:00 UTC in winter) a fresh counter starts.
+    await quota.reserve(datetime(2026, 12, 8, 8, 5, tzinfo=UTC))
 
 
 async def test_releasing_an_unused_reservation_refunds_the_request():
