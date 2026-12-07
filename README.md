@@ -1,17 +1,8 @@
-# LoksewaAI
+## AI Answer Engine
 
-Batch pipeline that generates examination-standard answers for an existing Loksewa question
-bank using Gemini, stores them permanently in MongoDB, and serves them to admins (and later
-students). See the architecture notes (v0.5) for the full design.
+A batch-processing pipeline that generates examination-standard answers for an existing question bank using LLMs, stores generated answers permanently in MongoDB, and serves them to admins (and later end users). Answers are generated using relevant syllabus, study materials, and contextual knowledge to ensure accuracy, relevance, and consistency.
 
-## Status
-
-Milestone 1 (foundation): settings, async MongoDB client, FastAPI app with health/readiness
-endpoints, admin-key guard, worker skeleton with heartbeat and graceful shutdown.
-
-Milestone 2 (answer generation): question-bank ingestion, MongoDB queue, Gemini short/long
-lanes with per-category quota enforcement, lease recovery and deadline feasibility planning.
-No answer-serving API yet; answers are written straight to MongoDB.
+See the architecture notes (v0.5) for the full design.
 
 ## Quick start
 
