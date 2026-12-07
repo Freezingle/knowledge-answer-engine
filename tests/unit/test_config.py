@@ -1,0 +1,51 @@
+import pytest
+from pydantic import ValidationError
+
+from app.core.config import Settings
+
+
+def _make(**overrides) -> Settings:
+    base = {
+        "_env_file": None,
+        "mongodb_uri": "mongodb://localhost:27017",
+        "admin_api_key": "a-sufficiently-long-key",
+    }
+    return Settings(**{**base, **overrides})
+
+
+def test_defaults_are_applied():
+    s = _make()
+    assert s.app_env == "development"
+    assert s.mongodb_db_name == "loksewa_ai"
+    assert s.worker_heartbeat_interval_s == 30.0
+
+
+def test_admin_key_must_be_long_enough():
+    with pytest.raises(ValidationError):
+        _make(admin_api_key="short")
+
+
+def test_required_fields_are_enforced():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_log_level_is_normalised_and_validated():
+    assert _make(log_level="debug").log_level == "DEBUG"
+    with pytest.raises(ValidationError):
+        _make(log_level="loud")
+
+
+def test_secrets_do_not_leak_in_repr():
+    s = _make(admin_api_key="super-secret-admin-key-123")
+    assert "super-secret-admin-key-123" not in repr(s)
+    assert "localhost:27017" not in repr(s)
+
+
+def test_settings_read_from_environment(monkeypatch):
+    monkeypatch.setenv("MONGODB_URI", "mongodb://env-host:27017")
+    monkeypatch.setenv("ADMIN_API_KEY", "key-from-the-environment-1")
+    monkeypatch.setenv("MONGODB_DB_NAME", "from_env")
+    s = Settings(_env_file=None)
+    assert s.mongodb_db_name == "from_env"
+    assert s.admin_api_key.get_secret_value() == "key-from-the-environment-1"

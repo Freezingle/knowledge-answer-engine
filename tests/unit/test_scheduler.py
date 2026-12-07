@@ -1,0 +1,162 @@
+from datetime import UTC, datetime
+
+import pytest
+from pymongo.errors import DuplicateKeyError
+
+from app.worker.scheduler import (
+    CategoryLimits,
+    DailyQuota,
+    DailyQuotaExhausted,
+    compute_day_plan,
+    next_utc_midnight,
+    retry_delay,
+)
+
+
+def test_runs_at_full_cap_and_finishes_within_deadline():
+    plan = compute_day_plan(
+        category="short", remaining=3000, done_today=0, days_left=60, daily_cap=500
+    )
+
+    assert plan.target_today == 500
+    assert plan.should_work is True
+    assert plan.at_risk is False
+    assert plan.projected_days == 6
+
+
+def test_target_is_cap_even_after_some_work_today():
+    plan = compute_day_plan(
+        category="short", remaining=2000, done_today=50, days_left=50, daily_cap=500
+    )
+
+    assert plan.target_today == 500
+    assert plan.should_work is True
+
+
+def test_work_stops_for_the_day_once_cap_reached():
+    plan = compute_day_plan(
+        category="short", remaining=2000, done_today=500, days_left=60, daily_cap=500
+    )
+
+    assert plan.should_work is False
+
+
+def test_cap_below_requirement_flags_deadline_at_risk():
+    plan = compute_day_plan(
+        category="long", remaining=1000, done_today=0, days_left=10, daily_cap=50
+    )
+
+    assert plan.at_risk is True
+    assert plan.target_today == 50
+    assert plan.projected_days == 20
+
+
+def test_no_remaining_work_means_idle():
+    plan = compute_day_plan(
+        category="short", remaining=0, done_today=10, days_left=60, daily_cap=500
+    )
+
+    assert plan.should_work is False
+    assert plan.target_today == 0
+
+
+def test_next_utc_midnight_is_next_day_start():
+    now = datetime(2026, 12, 7, 23, 59, tzinfo=UTC)
+
+    assert next_utc_midnight(now) == datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
+
+
+def test_retry_delay_honours_retry_after_and_caps_backoff():
+    assert 5 <= retry_delay(1, 30, retry_after_s=5) <= 6
+    assert 30 <= retry_delay(1, 30) <= 36
+    # Backoff ceiling is one hour, plus jitter.
+    assert 3600 <= retry_delay(10, 30) <= 4320
+
+
+class FakeCounters:
+    """Mimics the atomic reserve upsert closely enough to test quota semantics."""
+
+    def __init__(self) -> None:
+        self.docs: dict[str, dict] = {}
+
+    async def find_one_and_update(self, flt, update, upsert=False, return_document=None):
+        key = flt["_id"]
+        limit = flt["requests"]["$lt"]
+        document = self.docs.get(key)
+        if document is None:
+            if not upsert:
+                return None
+            document = {"_id": key, **update.get("$setOnInsert", {}), "requests": 0}
+            self.docs[key] = document
+        if document["requests"] >= limit:
+            raise DuplicateKeyError("quota document already at cap")
+        document["requests"] += update["$inc"]["requests"]
+        return document
+
+    async def update_one(self, flt, update):
+        key = flt["_id"]
+        document = self.docs.get(key)
+        if document is None:
+            return
+        if "$gt" in flt.get("requests", {}) and document["requests"] <= flt["requests"]["$gt"]:
+            return
+        for field, delta in update.get("$inc", {}).items():
+            document[field] = document.get(field, 0) + delta
+
+
+class FakeDb:
+    def __init__(self) -> None:
+        self.counters = FakeCounters()
+
+    def __getitem__(self, name):
+        return self.counters
+
+
+def _limits(per_day: int = 2) -> CategoryLimits:
+    return CategoryLimits(
+        category="short",
+        model="gemini-test",
+        requests_per_minute=60,
+        requests_per_day=per_day,
+        concurrency=1,
+        max_output_tokens=512,
+        thinking_level="minimal",
+        prompt_path="p",
+    )
+
+
+async def test_daily_quota_enforces_cap_and_resets_next_day():
+    quota = DailyQuota(FakeDb(), _limits(per_day=2))
+    now = datetime(2026, 12, 7, 10, tzinfo=UTC)
+
+    await quota.reserve(now)
+    await quota.reserve(now)
+    with pytest.raises(DailyQuotaExhausted):
+        await quota.reserve(now)
+
+    # A new UTC day starts a fresh counter.
+    tomorrow = datetime(2026, 12, 8, 0, 5, tzinfo=UTC)
+    await quota.reserve(tomorrow)
+
+
+async def test_releasing_an_unused_reservation_refunds_the_request():
+    db = FakeDb()
+    quota = DailyQuota(db, _limits(per_day=1))
+    now = datetime(2026, 12, 7, 10, tzinfo=UTC)
+
+    await quota.reserve(now)
+    await quota.release(now)
+    await quota.reserve(now)  # would raise if the refund did not happen
+
+    assert next(iter(db.counters.docs.values()))["requests"] == 1
+
+
+def test_category_limits_read_per_model_settings(settings):
+    from app.worker.scheduler import category_limits
+
+    limits = category_limits(settings)
+
+    assert isinstance(limits["short"], CategoryLimits)
+    assert limits["short"].model == settings.gemini_model_short
+    assert limits["long"].model == settings.gemini_model_long
+    assert limits["short"].prompt_path == settings.short_prompt_path
