@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     # A timed-out request may already have been counted upstream, so the job is put
     # back with this cooldown instead of being retried within seconds.
     worker_timeout_cooldown_s: float = Field(default=900.0, gt=0)
+    # Which end of the queue this worker takes jobs from. Safe with a shared MongoDB
+    # in either direction: a claim is an atomic lease, so two workers never answer the
+    # same question. Set it to "reverse" on the second machine to work the bank from
+    # the last chapter upward while the first works down from the first chapter.
+    worker_claim_direction: Literal["forward", "reverse"] = "forward"
 
     @field_validator("admin_api_key")
     @classmethod

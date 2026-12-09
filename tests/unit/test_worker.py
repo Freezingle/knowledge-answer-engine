@@ -1,6 +1,9 @@
 import asyncio
+from datetime import UTC, datetime
 
+from app.db.schema import JOBS
 from app.worker.main import WORKERS_COLLECTION, Worker
+from app.worker.pipeline import AnswerPipeline, claim_sort
 
 
 async def test_beat_upserts_liveness_record(settings, fake_db):
@@ -40,3 +43,19 @@ async def test_run_exits_promptly_when_already_stopped(settings, fake_db):
 async def test_configured_worker_id_is_used(settings, fake_db):
     settings.worker_id = "worker-fixed"
     assert Worker(fake_db, settings).worker_id == "worker-fixed"
+
+
+def test_claim_sort_defaults_to_top_of_the_bank():
+    assert claim_sort("forward")[-1] == ("_id", 1)
+    assert claim_sort("forward") == claim_sort("anything-unknown")
+
+
+async def test_reverse_direction_claims_the_bottom_of_the_bank(settings, fake_db):
+    settings.worker_claim_direction = "reverse"
+    pipeline = AnswerPipeline(fake_db, settings, gemini=None, prompts=None, worker_id="w1")
+
+    await pipeline.claim("short", datetime.now(UTC))
+
+    [(filt, _update, sort)] = fake_db[JOBS].claims
+    assert filt["question_type"] == "short"
+    assert sort == [("priority", 1), ("available_at", 1), ("_id", -1)]

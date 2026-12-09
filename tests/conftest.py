@@ -41,12 +41,22 @@ class FakeDatabase:
 class FakeCollection:
     def __init__(self) -> None:
         self.updates: list[tuple[dict, dict, bool]] = []
+        self.claims: list[tuple[dict, dict, list | None]] = []
         self.fail = False
 
     async def update_one(self, flt: dict, update: dict, upsert: bool = False) -> None:
         if self.fail:
             raise ConnectionError("mongo down")
         self.updates.append((flt, update, upsert))
+
+    async def find_one_and_update(
+        self, flt: dict, update: dict, sort: list | None = None, **kwargs
+    ):
+        """Records the claim and returns no job, so tests only inspect the query."""
+        if self.fail:
+            raise ConnectionError("mongo down")
+        self.claims.append((flt, update, sort))
+        return None
 
 
 @pytest.fixture

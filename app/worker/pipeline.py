@@ -40,6 +40,17 @@ logger = logging.getLogger(__name__)
 
 OutcomeStatus = Literal["idle", "success", "rate_limited", "config_error", "retry", "failed"]
 
+# Claim order per direction. ``available_at`` stays ascending in both so a job that
+# backed off is taken last; only ``_id`` flips, which is insertion order and therefore
+# the order of the bank. Two machines with separate databases can then walk the bank
+# from opposite ends and meet in the middle.
+CLAIM_SORT_FORWARD: list[tuple[str, int]] = [("priority", 1), ("available_at", 1), ("_id", 1)]
+CLAIM_SORT_REVERSE: list[tuple[str, int]] = [("priority", 1), ("available_at", 1), ("_id", -1)]
+
+
+def claim_sort(direction: str) -> list[tuple[str, int]]:
+    return CLAIM_SORT_REVERSE if direction == "reverse" else CLAIM_SORT_FORWARD
+
 
 @dataclass
 class Outcome:
@@ -82,7 +93,7 @@ class AnswerPipeline:
                 },
                 "$inc": {"attempts": 1},
             },
-            sort=[("priority", 1), ("available_at", 1), ("_id", 1)],
+            sort=claim_sort(self.settings.worker_claim_direction),
         )
 
     async def process_one(
