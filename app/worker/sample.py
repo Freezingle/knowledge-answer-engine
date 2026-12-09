@@ -30,7 +30,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db import schema
 from app.ingestion.parser import extract_text_from_pdf, parse_question_bank
-from app.worker.gemini import GeminiClient, RetryableGeminiError
+from app.worker.gemini import GeminiClient, RetryableGeminiError, TimeoutGeminiError
 from app.worker.prompts import PromptStore
 from app.worker.scheduler import category_limits
 
@@ -185,6 +185,18 @@ async def _generate_one(
                 thinking_level=limits.thinking_level,
             )
             break
+        except TimeoutGeminiError as exc:
+            # The request may already have used a call, so do not retry it here.
+            lines.extend(
+                [
+                    "--- GENERATION TIMED OUT ---",
+                    f"{type(exc).__name__}: {exc} (not retried to save quota)",
+                    "",
+                    "Re-run this sample later; the worker re-queues timed-out jobs.",
+                    "",
+                ]
+            )
+            return lines, False
         except RetryableGeminiError as exc:
             if attempt >= retries:
                 lines.extend(

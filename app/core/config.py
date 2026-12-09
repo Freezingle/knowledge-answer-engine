@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     worker_job_lease_s: int = Field(default=600, ge=60)
     worker_max_attempts: int = Field(default=3, ge=1)
     worker_retry_base_s: float = Field(default=30.0, gt=0)
+    # A timed-out request may already have been counted upstream, so the job is put
+    # back with this cooldown instead of being retried within seconds.
+    worker_timeout_cooldown_s: float = Field(default=900.0, gt=0)
 
     @field_validator("admin_api_key")
     @classmethod

@@ -4,6 +4,8 @@ Uses the REST API directly (httpx is already a dependency) so the worker control
 timeouts, retries and quota accounting. Errors are classified for the queue:
 
 * ``RateLimitedError`` - provider quota exhausted; wait and retry the same job.
+* ``TimeoutGeminiError`` - the request may have reached the provider, so retrying it
+  immediately burns quota; the queue re-schedules it with a long cooldown.
 * ``RetryableGeminiError`` - transient network/5xx problem; retry with backoff.
 * ``FatalGeminiError`` - bad key/model/request or a safety block; do not retry.
 
@@ -33,6 +35,12 @@ class RateLimitedError(GeminiError):
 
 
 class RetryableGeminiError(GeminiError):
+    pass
+
+
+class TimeoutGeminiError(RetryableGeminiError):
+    """A slow request that may already have consumed quota upstream."""
+
     pass
 
 
@@ -131,7 +139,9 @@ class GeminiClient:
         try:
             response = await self._client.post(url, json=body)
         except httpx.TimeoutException as exc:
-            raise RetryableGeminiError(f"Gemini request timed out: {type(exc).__name__}") from exc
+            raise TimeoutGeminiError(
+                f"Gemini request timed out: {type(exc).__name__}"
+            ) from exc
         except httpx.HTTPError as exc:
             raise RetryableGeminiError(f"Gemini transport error: {type(exc).__name__}") from exc
 

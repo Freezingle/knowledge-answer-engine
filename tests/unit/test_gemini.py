@@ -7,6 +7,7 @@ from app.worker.gemini import (
     GeminiClient,
     RateLimitedError,
     RetryableGeminiError,
+    TimeoutGeminiError,
 )
 
 
@@ -69,6 +70,19 @@ async def test_429_becomes_rate_limited_with_retry_after():
         )
 
     assert raised.value.retry_after_s == 17
+
+
+async def test_timeout_is_classified_separately_from_other_retryable_errors():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with pytest.raises(TimeoutGeminiError):
+        await _client(handler).generate(
+            model="gemini-test", prompt="hi", max_output_tokens=512, temperature=0.4
+        )
+
+    # The queue still treats it as retryable, but with a long cooldown.
+    assert issubclass(TimeoutGeminiError, RetryableGeminiError)
 
 
 async def test_5xx_is_retryable_and_malformed_request_is_fatal():

@@ -31,6 +31,7 @@ from app.worker.gemini import (
     GeminiClient,
     RateLimitedError,
     RetryableGeminiError,
+    TimeoutGeminiError,
 )
 from app.worker.prompts import PromptStore
 from app.worker.scheduler import CategoryLimits, DailyQuota, retry_delay
@@ -142,6 +143,21 @@ class AnswerPipeline:
             delay = 900.0
             await self._requeue(job, str(exc), delay, now, refund_attempt=True)
             return Outcome("config_error", delay_s=delay, error=str(exc), sent=True)
+        except TimeoutGeminiError as exc:
+            # The slow request may still be processed (and billed) upstream, so an
+            # immediate retry would just spend another request. Park the job for a
+            # long cooldown and move on to a different question.
+            await quota.record_failure(now)
+            delay = self.settings.worker_timeout_cooldown_s
+            logger.warning(
+                "%s question %s timed out; re-queueing in %.0f min instead of "
+                "retrying immediately.",
+                limits.category,
+                job.get("question_key", "")[:12],
+                delay / 60,
+            )
+            await self._requeue(job, str(exc), delay, now)
+            return Outcome("retry", delay_s=delay, error=str(exc), sent=True)
         except RetryableGeminiError as exc:
             await quota.record_failure(now)
             delay = retry_delay(job["attempts"], self.settings.worker_retry_base_s)
