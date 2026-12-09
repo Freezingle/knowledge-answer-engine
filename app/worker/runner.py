@@ -80,7 +80,7 @@ class GenerationRunner:
         tasks: list[asyncio.Task] = []
         for category in (QUESTION_TYPE_SHORT, QUESTION_TYPE_LONG):
             lane = limits[category]
-            quota = DailyQuota(self.db, lane)
+            quota = DailyQuota(self.db, lane, self.settings.worker_quota_owner)
             limiter = LaneLimiter(quota, lane.requests_per_minute)
             for index in range(lane.concurrency):
                 name = f"lane-{category}-{index}"

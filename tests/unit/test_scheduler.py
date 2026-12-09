@@ -170,6 +170,21 @@ async def test_daily_quota_enforces_cap_and_resets_next_pacific_day():
     await quota.reserve(datetime(2026, 12, 8, 8, 5, tzinfo=UTC))
 
 
+async def test_each_quota_owner_gets_its_own_daily_allowance():
+    db = FakeDb()
+    now = datetime(2026, 12, 7, 10, tzinfo=UTC)
+    mine = DailyQuota(db, _limits(per_day=1), owner="laptop")
+    friends = DailyQuota(db, _limits(per_day=1), owner="friend")
+
+    await mine.reserve(now)
+    with pytest.raises(DailyQuotaExhausted):
+        await mine.reserve(now)
+    await friends.reserve(now)  # a different key has its own budget
+
+    assert set(db.counters.docs) == {"laptop:short:2026-12-07", "friend:short:2026-12-07"}
+    assert next(iter(db.counters.docs.values()))["owner"] == "laptop"
+
+
 async def test_releasing_an_unused_reservation_refunds_the_request():
     db = FakeDb()
     quota = DailyQuota(db, _limits(per_day=1))

@@ -236,6 +236,9 @@ class AnswerPipeline:
                 "$set": {
                     "status": JOB_STATUS_DONE,
                     "finished_at": now,
+                    # Records whose quota key paid for the answer, so per-owner pacing
+                    # and reporting stay correct when several keys share one queue.
+                    "completed_by": self.settings.worker_quota_owner or self.worker_id,
                     "updated_at": now,
                     "lease_owner": None,
                     "lease_expires_at": None,

@@ -59,3 +59,14 @@ async def test_reverse_direction_claims_the_bottom_of_the_bank(settings, fake_db
     [(filt, _update, sort)] = fake_db[JOBS].claims
     assert filt["question_type"] == "short"
     assert sort == [("priority", 1), ("available_at", 1), ("_id", -1)]
+
+
+async def test_done_jobs_record_the_quota_owner_that_paid(settings, fake_db):
+    settings.worker_quota_owner = "laptop"
+    pipeline = AnswerPipeline(fake_db, settings, gemini=None, prompts=None, worker_id="w1")
+
+    await pipeline._mark_done({"_id": "job-1", "question_key": "q1"}, datetime.now(UTC))
+
+    [(flt, update, _upsert)] = fake_db[JOBS].updates
+    assert flt == {"_id": "job-1"}
+    assert update["$set"]["completed_by"] == "laptop"

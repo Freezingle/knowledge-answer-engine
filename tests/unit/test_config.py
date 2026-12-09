@@ -36,6 +36,12 @@ def test_log_level_is_normalised_and_validated():
         _make(log_level="loud")
 
 
+def test_quota_owner_is_optional_and_blank_means_shared():
+    assert _make().worker_quota_owner is None
+    assert _make(worker_quota_owner="  ").worker_quota_owner is None
+    assert _make(worker_quota_owner=" laptop ").worker_quota_owner == "laptop"
+
+
 def test_secrets_do_not_leak_in_repr():
     s = _make(admin_api_key="super-secret-admin-key-123")
     assert "super-secret-admin-key-123" not in repr(s)

@@ -169,18 +169,26 @@ class DailyQuotaExhausted(Exception):
 
 
 class DailyQuota:
-    """Persisted per-day request budget for one category/model."""
+    """Persisted per-day request budget for one category/model.
 
-    def __init__(self, db, limits: CategoryLimits) -> None:
+    The budget belongs to an ``owner`` when one is configured, because the provider's
+    quota is per API key/project: two machines on different keys must not share one
+    counter, or the second key's allowance goes unspent. With no owner the counter is
+    shared per category, which is right for a single key.
+    """
+
+    def __init__(self, db, limits: CategoryLimits, owner: str | None = None) -> None:
         self.db = db
         self.limits = limits
+        self.owner = owner
 
     @staticmethod
     def _day_key(now: datetime) -> str:
         return quota_day_key(now)
 
     def _id(self, now: datetime) -> str:
-        return f"{self.limits.category}:{self._day_key(now)}"
+        key = f"{self.limits.category}:{self._day_key(now)}"
+        return f"{self.owner}:{key}" if self.owner else key
 
     async def reserve(self, now: datetime) -> None:
         """Atomically reserve one request; raise if today's cap is reached."""
@@ -193,6 +201,7 @@ class DailyQuota:
                     "$setOnInsert": {
                         "day": self._day_key(now),
                         "category": self.limits.category,
+                        "owner": self.owner,
                         "model": self.limits.model,
                         "succeeded": 0,
                         "failed": 0,
@@ -304,13 +313,16 @@ class Planner:
         remaining = await self.db[JOBS].count_documents(
             {"question_type": limits.category, "status": {"$in": types}}
         )
-        done_today = await self.db[JOBS].count_documents(
-            {
-                "question_type": limits.category,
-                "status": JOB_STATUS_DONE,
-                "finished_at": {"$gte": start_of_quota_day(now)},
-            }
-        )
+        done_today_query: dict = {
+            "question_type": limits.category,
+            "status": JOB_STATUS_DONE,
+            "finished_at": {"$gte": start_of_quota_day(now)},
+        }
+        # With a quota owner, this lane is paced against its own day's work; otherwise
+        # every worker's answers count towards one shared daily target.
+        if self.settings.worker_quota_owner:
+            done_today_query["completed_by"] = self.settings.worker_quota_owner
+        done_today = await self.db[JOBS].count_documents(done_today_query)
         return compute_day_plan(
             category=limits.category,
             remaining=remaining,

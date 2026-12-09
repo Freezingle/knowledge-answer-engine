@@ -83,6 +83,19 @@ class Settings(BaseSettings):
     # same question. Set it to "reverse" on the second machine to work the bank from
     # the last chapter upward while the first works down from the first chapter.
     worker_claim_direction: Literal["forward", "reverse"] = "forward"
+    # Whose daily quota budget this worker spends. Unset keeps one shared budget per
+    # category, correct for a single API key. Give each machine a distinct name when
+    # they use different keys/projects: the request counter and the "answered today"
+    # count are then per owner, so the second key gets its own full daily allowance
+    # instead of draining the first one's.
+    worker_quota_owner: str | None = None
+
+    @field_validator("worker_quota_owner")
+    @classmethod
+    def _blank_owner_means_shared_budget(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
 
     @field_validator("admin_api_key")
     @classmethod

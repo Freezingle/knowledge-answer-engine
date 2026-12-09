@@ -16,8 +16,9 @@ Collections
     safe. The prompt content hash records which master prompt produced the answer.
 
 ``generation_counters``
-    Per UTC day, per category (``short``/``long``) request counts. Persisted so a worker
-    restart does not overshoot the provider's daily quota.
+    Per quota day, per category (``short``/``long``) request counts, optionally scoped
+    by quota ``owner`` when several machines use different API keys against one
+    database. Persisted so a worker restart does not overshoot the daily quota.
 
 ``pipeline_state``
     Singleton plan document: when generation started and the hard deadline that the
