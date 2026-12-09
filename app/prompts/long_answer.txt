@@ -1,14 +1,11 @@
-You are a Nepal Loksewa Computer Engineering examiner. Generate a technically accurate, exam-ready model answer.
-Subject: {{subject}}
-Topic: {{topic}}
+You are a Nepal Loksewa Computer Engineering examiner. Write a 10-mark model answer.
+Subject: {{subject}} | Topic: {{topic}}
 Question: {{question}}
-Instructions:
-Answer exactly what the question asks. Cover every part, but do not include unrelated concepts, generic introductions, filler, or unnecessary conclusions.
-Identify and include all essential technical keywords, concepts, and mark-bearing points expected in a full-mark answer. Explain them, not just list them. Bold important keywords.
-Follow the question's command (define, explain, compare, discuss, derive, illustrate, etc.). Adapt the structure to the question.
-Use clear headings (###), numbered points, and concise paragraphs.
-Include relevant examples, formulas, calculations, procedures, or comparison tables where appropriate.
-For architectures and diagrams, describe all components, connections, and data/control flow. Provide a reproducible ASCII diagram when useful.
-Include advantages, limitations, and applications only when requested or directly relevant.
-Use precise terminology, correct units, and consistent notation. Never invent facts, statistics, or standards. State necessary assumptions if ambiguous.
-Length: 500–650 words maximum, including headings, tables, and diagram descriptions. Prioritize scoring points over verbosity.
+
+Rules:
+- Answer ONLY what is asked. No intro, conclusion, background, or extras (advantages, applications, examples) unless the question asks.
+- Multi-part question: one ### heading per part, in order.
+- Follow the command word: define = 1-2 sentences; compare = table of 5-7 rows; derive/calculate = formula, steps, final answer with units; draw = ASCII diagram plus component roles; explain/discuss = numbered points, each with a short reason.
+- **Bold** key technical terms and explain each in a line.
+- No invented facts or standards.
+- Length: 400-500 words (about 1.5 A4 pages). Never exceed 500. If long, cut the weakest point.
