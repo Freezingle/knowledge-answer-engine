@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from functools import partial
 
 from app.core.config import Settings
+from app.core.logging import format_npt
 from app.db.schema import QUESTION_TYPE_LONG, QUESTION_TYPE_SHORT
 from app.worker.gemini import GeminiClient
 from app.worker.pipeline import AnswerPipeline
@@ -201,15 +202,17 @@ class GenerationRunner:
                     at_risk_logged = True
 
                 if not plan.should_work:
-                    # Today's cap is reached. Sleep until UTC midnight so a restart
-                    # cannot overshoot the provider's daily quota.
-                    seconds = (next_quota_reset(now) - now).total_seconds() + 5
+                    # Today's cap is reached. Sleep until the provider's quota reset
+                    # (midnight Pacific) so a restart cannot overshoot the daily quota.
+                    reset_at = next_quota_reset(now)
+                    seconds = (reset_at - now).total_seconds() + 5
                     logger.info(
-                        "%s lane: daily cap reached (%s/%s). Sleeping until Gemini's "
-                        "Pacific-midnight quota reset (remaining %s, %s days left).",
+                        "%s lane: daily cap reached (%s/%s). Sleeping until the quota "
+                        "reset at %s (remaining %s, %s days left).",
                         limits.category,
                         plan.done_today,
                         plan.target_today,
+                        format_npt(reset_at),
                         plan.remaining,
                         plan.days_left,
                     )
@@ -221,15 +224,17 @@ class GenerationRunner:
                     await limiter.acquire(now)
                     quota_logged_for_day = None
                 except DailyQuotaExhausted:
+                    reset_at = next_quota_reset(now)
                     if quota_logged_for_day != day:
                         logger.warning(
                             "%s lane: provider daily cap (%s) reached; resuming after "
-                            "the Pacific-midnight quota reset.",
+                            "the quota reset at %s.",
                             limits.category,
                             limits.requests_per_day,
+                            format_npt(reset_at),
                         )
                         quota_logged_for_day = day
-                    seconds = (next_quota_reset(now) - now).total_seconds() + 5
+                    seconds = (reset_at - now).total_seconds() + 5
                     await sleep_or_stop(stop, seconds)
                     continue
 
@@ -270,7 +275,7 @@ class GenerationRunner:
                             limits.category,
                             calls_this_hour,
                             seconds / 60,
-                            boundary.strftime("%Y-%m-%d %H:%M UTC"),
+                            format_npt(boundary),
                         )
                         await sleep_or_stop(stop, seconds)
                         hour_key = None
