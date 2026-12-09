@@ -13,8 +13,9 @@ RUN mkdir app && touch app/__init__.py \
     && rm -rf app
 
 COPY app ./app
-# Needed for `docker compose run --rm worker python -m app.ingestion.seed`.
-COPY docs ./docs
+# The question-bank PDF is not shipped. Mount it when re-seeding:
+#   docker compose run --rm -v "$PWD/docs:/srv/docs:ro" worker \
+#     python -m app.ingestion.seed --pdf docs/QuestionBankPSC.pdf
 
 RUN useradd --create-home --shell /usr/sbin/nologin appuser
 USER appuser

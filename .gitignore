@@ -1,3 +1,6 @@
+# Private question bank (not distributed)
+docs/
+
 __pycache__/
 *.py[cod]
 .venv/

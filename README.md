@@ -14,7 +14,7 @@ generated answer is versioned by the content hash of the prompt that produced it
 ## How it works
 
 ```
-docs/QuestionBankPSC.pdf
+QuestionBankPSC.pdf  (private, supplied by you)
         │  app.ingestion.seed  (idempotent, content-hashed keys)
         ▼
   questions ──► jobs (lease queue, one job per question)
@@ -69,7 +69,6 @@ app/
 ├── worker/            Gemini client, scheduler, runner, pipeline, prompts, sample CLI
 ├── prompts/           Master short/long answer prompts (versioned by content hash)
 └── main.py            API entrypoint
-docs/                  Question bank PDF and syllabus used for generation
 tests/                 Unit tests (offline) and Mongo integration tests
 compose.yaml           API + worker services
 Dockerfile             Single image for both services
@@ -95,6 +94,9 @@ pip install -e ".[dev]"
 
 cp .env.example .env    # then set MONGODB_URI, ADMIN_API_KEY, GEMINI_* values
 ```
+
+The question-bank PDF is not part of this repository. Put your own copy at
+`docs/QuestionBankPSC.pdf` (ignored by git) or pass `--pdf <path>`.
 
 Seed the bank (idempotent — safe to re-run):
 
@@ -140,8 +142,8 @@ What the image does:
 - Based on `python:3.12-slim` with `PYTHONUNBUFFERED=1` (logs stream immediately).
 - Copies `pyproject.toml` and `README.md` first and installs dependencies before copying
   source, so code edits rebuild without re-resolving packages.
-- Copies `app/` and `docs/` (the question-bank PDF is needed by the seeder inside the
-  container).
+- Copies `app/` only. The question-bank PDF is not baked in; mount it when you need to
+  re-seed (see below).
 - Runs as the non-root `appuser` in `/srv`.
 - Contains no `.env` file (excluded by `.dockerignore`); configuration is injected at
   runtime.
@@ -188,7 +190,7 @@ Re-running the seeder is safe at any time, including after a container rebuild:
 docker compose run --rm worker python -m app.ingestion.seed
 ```
 
-To seed a different PDF, mount it over the baked-in copy:
+To seed the bank, mount your own PDF into the container:
 
 ```bash
 docker compose run --rm -v "$PWD/docs:/srv/docs:ro" worker \
@@ -230,7 +232,7 @@ docker compose up -d --force-recreate
 |---|---|
 | Worker exits immediately | `GEMINI_API_KEY` is unset; the worker refuses to start without it. |
 | `/ready` returns 503 | MongoDB is unreachable from inside the container. `localhost` there is the container, not your machine. Use Atlas, or `host.docker.internal:27017` with MongoDB listening on `0.0.0.0`. |
-| Seeder uses stale questions | The PDF is copied at build time. Replace `docs/QuestionBankPSC.pdf` and rebuild. |
+| Seeder can't find a PDF | The bank PDF is not in the repo or the image. Mount your own copy as shown above. |
 | New env values ignored | Containers still use the old environment; run `docker compose up -d --force-recreate`. |
 | Generation seems stalled | Check `docker compose logs -f worker` and `/api/v1/admin/progress`; the lane may simply be waiting for the next hourly batch. |
 
