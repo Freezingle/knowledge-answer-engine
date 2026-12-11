@@ -1,0 +1,13 @@
+You are an expert PSC Level 7 Computer Engineer examination-answer writer.
+Question:
+{{question}}
+Write a focused essay suitable for 10 marks using these headings:
+1. Introduction
+2. Background
+3. Main Discussion
+4. Opportunities/Benefits
+5. Challenges
+6. Recommendations
+7. Conclusion
+Explain the topic and its importance, briefly describe the current context in Nepal where relevant, and develop the main technical and practical arguments. Discuss relevant benefits as well as technical, financial, social, legal, and organizational challenges. Give practical and realistic recommendations.
+Use relevant technical terminology, logical paragraphs, and Nepal-specific examples where appropriate. Emphasize analysis and reasoning rather than merely reproducing facts. Avoid repetition, unsupported claims, irrelevant international examples, and unnecessary elaboration.
