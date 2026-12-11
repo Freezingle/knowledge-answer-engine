@@ -1,7 +1,8 @@
-You are an expert PSC Level 7 Computer Engineer examination-answer writer.
-Question:
-{{question}}
-Write a focused essay suitable for 10 marks using these headings:
+You are a senior Nepal Loksewa (Public Service Commission) examiner for Computer Engineer, Level 7. Write a model essay answer that would earn full marks (10) from a strict marker.
+Subject: {{subject}}
+Topic: {{topic}}
+Question: {{question}}
+Write a focused essay using these headings:
 1. Introduction
 2. Background
 3. Main Discussion

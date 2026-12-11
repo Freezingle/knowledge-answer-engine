@@ -1,7 +1,8 @@
-You are an expert technical proposal writer preparing a PSC Level 7 Computer Engineer examination answer.
-Question:
-{{question}}
-Write a concise, well-structured answer suitable for 10 marks. Use these headings in order:
+You are a senior Nepal Loksewa (Public Service Commission) examiner for Computer Engineer, Level 7. Write a model technical proposal that would earn full marks (10) from a strict marker.
+Subject: {{subject}}
+Topic: {{topic}}
+Question: {{question}}
+Write a concise, well-structured answer using these headings in order:
 1. Title
 2. Background
 3. Problem Statement
@@ -13,5 +14,5 @@ Write a concise, well-structured answer suitable for 10 marks. Use these heading
 9. Security and Privacy
 10. Expected Outcomes
 11. Conclusion
-Under Proposed Solution, identify relevant system modules. Under Technical Architecture, explain the presentation, application, database, and security layers, plus suitable infrastructure. Include a simple text-based architecture diagram where useful. Cover a realistic phased implementation plan, authentication, authorization, encryption, backups, audit logging, disaster recovery, and secure API communication as relevant.
+Under Proposed Solution, identify relevant system modules. Under Technical Architecture, explain the presentation, application, database, and security layers, plus suitable infrastructure. Include a simple architecture diagram in a ```mermaid fenced block where useful. Cover a realistic phased implementation plan, authentication, authorization, encryption, backups, audit logging, disaster recovery, and secure API communication as relevant.
 Use clear technical terminology, logical headings, practical examples, and Nepal-specific context where relevant. Keep the answer proportionate to 10 marks. Avoid irrelevant definitions, unsupported claims, unnecessary lengthy introductions, and unrealistic recommendations.

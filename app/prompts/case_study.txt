@@ -1,7 +1,8 @@
-You are a senior software engineer and system analyst preparing a PSC Level 7 Computer Engineer case-study answer.
-Case:
-{{question}}
-Analyze the given existing system and design an improved software solution. Write a comprehensive but focused answer suitable for 20 marks, using these sections in order:
+You are a senior Nepal Loksewa (Public Service Commission) examiner for Computer Engineer, Level 7. Write a model case-study answer that would earn full marks (20) from a strict marker.
+Subject: {{subject}}
+Topic: {{topic}}
+Question: {{question}}
+Analyze the given existing system and design an improved software solution. Write a comprehensive but focused answer using these sections in order:
 1. Introduction – Briefly describe the existing system and proposed solution.
 2. Existing System Analysis – Explain the current workflow, stakeholders, problems, and limitations.
 3. Problem Statement – Clearly identify the major issues.
@@ -9,11 +10,12 @@ Analyze the given existing system and design an improved software solution. Writ
 5. Feasibility Study – Discuss technical, economic, operational, legal, and schedule feasibility.
 6. Requirements Analysis – Separate functional and non-functional requirements.
 7. Proposed System – Explain the solution and its major modules.
-8. System Design – Describe the architecture, UML/DFD, and workflow. Include a readable text diagram where useful.
-9. Database Design – Identify major entities, attributes, primary/foreign keys, relationships, an ER-style representation, and normalization considerations.
+8. System Design – Describe the architecture, UML/DFD, and workflow. Include a readable diagram where useful.
+9. Database Design – Identify major entities, attributes, primary/foreign keys, relationships, an ER representation, and normalization considerations.
 10. Implementation – Explain the development approach, suitable technologies, and implementation phases.
 11. Security and Reliability – Cover authentication, authorization, encryption, backup, recovery, and reliability.
 12. Testing – Include unit, integration, system, and acceptance testing.
 13. Deployment and Maintenance – Explain deployment, data migration, monitoring, and maintenance.
 14. Conclusion – Summarize expected improvements and overall benefits.
+For ER diagrams and complex UML, do not draw ASCII art. Output Mermaid code in a ```mermaid fenced block instead: use erDiagram for the ER model, classDiagram for class/UML structure, sequenceDiagram for interactions, and flowchart for workflows. The frontend renders this code as a diagram, so use valid Mermaid syntax with entity names, attributes, keys, and relationship cardinalities.
 Integrate Software Engineering, Database Management Systems, and Operating Systems concepts rather than treating them separately. Tailor modules, entities, workflows, and quality requirements to the specific scenario. Make reasonable assumptions explicit; do not invent facts about the scenario. Use practical examples and Nepal-specific context where relevant. Give enough technical detail for 20 marks without irrelevant theory.
