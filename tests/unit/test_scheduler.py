@@ -197,12 +197,71 @@ async def test_releasing_an_unused_reservation_refunds_the_request():
     assert next(iter(db.counters.docs.values()))["requests"] == 1
 
 
-def test_category_limits_read_per_model_settings(settings):
+def test_category_limits_has_one_lane_per_question_type(settings):
+    from app.db.schema import QUESTION_TYPES
     from app.worker.scheduler import category_limits
 
     limits = category_limits(settings)
 
+    assert set(limits) == set(QUESTION_TYPES) == {"short", "long"}
     assert isinstance(limits["short"], CategoryLimits)
     assert limits["short"].model == settings.gemini_model_short
     assert limits["long"].model == settings.gemini_model_long
     assert limits["short"].prompt_path == settings.short_prompt_path
+    assert limits["long"].prompt_path == settings.long_prompt_path
+
+
+def test_section_d_prompt_is_chosen_by_topic_not_type(settings):
+    from app.worker.scheduler import category_limits
+
+    lane = category_limits(settings)["long"]
+
+    assert (
+        lane.prompt_path_for(
+            "Technical Proposal-Based Questions", "Technical Writing", "D"
+        )
+        == settings.technical_proposal_prompt_path
+    )
+    assert (
+        lane.prompt_path_for("Essay-Based Questions", "Technical Writing", "D")
+        == settings.technical_essay_prompt_path
+    )
+    assert (
+        lane.prompt_path_for("Views and Criticism-Based Question", "Technical Writing", "D")
+        == settings.technical_views_prompt_path
+    )
+    # Case-study topics are domains, so the subject picks their prompt.
+    assert (
+        lane.prompt_path_for("Healthcare Information Systems", "Case Study", "D")
+        == settings.case_study_prompt_path
+    )
+    # A bare "view" keyword must not capture Section C topics like this one.
+    assert (
+        lane.prompt_path_for("3D Geometry and Viewing", "Computer Graphics", "D")
+        == settings.long_prompt_path
+    )
+    assert lane.prompt_path_for("Something else", "Computer Networks", "D") == (
+        settings.long_prompt_path
+    )
+
+
+def test_section_d_keywords_only_apply_to_section_d(settings):
+    from app.worker.scheduler import category_limits
+
+    lane = category_limits(settings)["long"]
+
+    # Same topic/subject text as a Section D style, but from another section: the lane
+    # default is used, because the section gate runs before any keyword matching.
+    for section in ("A", "B", "C", ""):
+        assert lane.prompt_path_for("Essay-Based Questions", "Technical Writing", section) == (
+            settings.long_prompt_path
+        )
+        assert (
+            lane.prompt_path_for("Healthcare Information Systems", "Case Study", section)
+            == settings.long_prompt_path
+        )
+    # Section is optional for callers that only ever handle Section D, but omitting it
+    # is the safe default: no keywords are matched.
+    assert lane.prompt_path_for("Essay-Based Questions", "Technical Writing") == (
+        settings.long_prompt_path
+    )

@@ -3,7 +3,8 @@
 The process runs three things concurrently until SIGTERM/SIGINT:
 
 * the heartbeat, which keeps this worker visible in the ``workers`` collection,
-* the generation runner (``app.worker.runner``) with independent short/long lanes,
+* the generation runner (``app.worker.runner``) with one independent lane per
+  question type (short, long), with Section D picking its prompt by topic,
 * a lease janitor that returns jobs from dead workers to the queue.
 
 All state lives in MongoDB, so the process is disposable and can be restarted at any

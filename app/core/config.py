@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     # placeholders. Versioned by content hash, so edits are traceable in answers.
     short_prompt_path: str = "app/prompts/short_answer.txt"
     long_prompt_path: str = "app/prompts/long_answer.txt"
+    # Section D questions are queued as ``long`` and pick their prompt by topic (or,
+    # for case studies, by subject). An unmatched question uses LONG_PROMPT_PATH.
+    technical_proposal_prompt_path: str = "app/prompts/technical_proposal_answer.txt"
+    technical_essay_prompt_path: str = "app/prompts/essay_answers.txt"
+    technical_views_prompt_path: str = "app/prompts/views_and_criticism.txt"
+    case_study_prompt_path: str = "app/prompts/case_study.txt"
 
     # --- Queue behaviour -----------------------------------------------------------
     worker_poll_interval_s: float = Field(default=5.0, gt=0)

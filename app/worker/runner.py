@@ -24,7 +24,7 @@ from functools import partial
 
 from app.core.config import Settings
 from app.core.logging import format_npt
-from app.db.schema import QUESTION_TYPE_LONG, QUESTION_TYPE_SHORT
+from app.db.schema import QUESTION_TYPES
 from app.worker.gemini import GeminiClient
 from app.worker.pipeline import AnswerPipeline
 from app.worker.prompts import PromptStore
@@ -79,7 +79,7 @@ class GenerationRunner:
         await self._ensure_plan(stop)
 
         tasks: list[asyncio.Task] = []
-        for category in (QUESTION_TYPE_SHORT, QUESTION_TYPE_LONG):
+        for category in QUESTION_TYPES:
             lane = limits[category]
             quota = DailyQuota(self.db, lane, self.settings.worker_quota_owner)
             limiter = LaneLimiter(quota, lane.requests_per_minute)
@@ -103,10 +103,10 @@ class GenerationRunner:
         )
 
         logger.info(
-            "Generation runner started (short=%s, long=%s, deadline=%s days)",
-            self.settings.gemini_model_short,
-            self.settings.gemini_model_long,
-            self.settings.answer_deadline_days,
+            "Generation runner started (%s)",
+            ", ".join(
+                f"{category}={limits[category].model}" for category in limits
+            ),
         )
         try:
             await asyncio.gather(*tasks)
@@ -130,13 +130,15 @@ class GenerationRunner:
 
     def _validate_prompts(self, limits: dict[str, CategoryLimits]) -> None:
         for lane in limits.values():
-            try:
-                self.prompts.load(lane.prompt_path)
-            except (OSError, ValueError) as exc:
-                raise RuntimeError(
-                    f"Cannot start {lane.category} lane: prompt file "
-                    f"{lane.prompt_path!r} is unusable ({exc})"
-                ) from exc
+            paths = {lane.prompt_path} | {path for _, path in lane.topic_prompts}
+            for path in paths:
+                try:
+                    self.prompts.load(path)
+                except (OSError, ValueError) as exc:
+                    raise RuntimeError(
+                        f"Cannot start {lane.category} lane: prompt file "
+                        f"{path!r} is unusable ({exc})"
+                    ) from exc
 
     async def _supervise(
         self,

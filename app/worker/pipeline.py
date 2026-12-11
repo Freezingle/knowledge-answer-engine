@@ -118,7 +118,13 @@ class AnswerPipeline:
             return Outcome("success")
 
         try:
-            template = self.prompts.load(limits.prompt_path)
+            template = self.prompts.load(
+                limits.prompt_path_for(
+                    question.get("topic", ""),
+                    question.get("subject", ""),
+                    question.get("section", ""),
+                )
+            )
         except (OSError, ValueError) as exc:
             await quota.release(now)
             await self._fail_job(job, f"prompt error: {exc}", now)

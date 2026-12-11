@@ -38,6 +38,7 @@ from app.db.schema import (
     PLAN_DOC_ID,
     QUESTION_TYPE_LONG,
     QUESTION_TYPE_SHORT,
+    SECTION_D,
 )
 from app.worker.gemini import Usage
 
@@ -58,6 +59,24 @@ class CategoryLimits:
     max_output_tokens: int
     thinking_level: str
     prompt_path: str
+    # Section D has one prompt per style. Pairs are (keyword, prompt path), checked in
+    # order against "<topic> <subject>", so a technical-writing style matches on topic
+    # and a case study (whose topics are domains) matches on its subject. Only Section D
+    # questions are eligible, so a keyword can never capture a question from another
+    # section.
+    topic_prompts: tuple[tuple[str, str], ...] = ()
+
+    def prompt_path_for(
+        self, topic: str = "", subject: str = "", section: str = ""
+    ) -> str:
+        """The prompt for a Section D question's style, else the lane default."""
+        if not self.topic_prompts or section != SECTION_D:
+            return self.prompt_path
+        needle = f"{topic or ''} {subject or ''}".casefold()
+        for keyword, path in self.topic_prompts:
+            if keyword.casefold() in needle:
+                return path
+        return self.prompt_path
 
 
 @dataclass(frozen=True)
@@ -96,6 +115,14 @@ def category_limits(settings: Settings) -> dict[str, CategoryLimits]:
             max_output_tokens=settings.gemini_long_max_output_tokens,
             thinking_level=settings.gemini_long_thinking_level,
             prompt_path=settings.long_prompt_path,
+            # Keywords stay specific: a bare "view" would also match Section C topics
+            # such as "3D Geometry and Viewing".
+            topic_prompts=(
+                ("technical proposal", settings.technical_proposal_prompt_path),
+                ("essay", settings.technical_essay_prompt_path),
+                ("views and criticism", settings.technical_views_prompt_path),
+                ("case study", settings.case_study_prompt_path),
+            ),
         ),
     }
 

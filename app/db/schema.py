@@ -52,9 +52,14 @@ JOB_STATUS_PROCESSING = "processing"
 JOB_STATUS_DONE = "done"
 JOB_STATUS_FAILED = "failed"
 
+# Two types only, one per answer lane. Section D (technical writing, case study) is
+# queued as ``long`` as well; its prompt is chosen by topic, not by type.
 QUESTION_TYPE_SHORT = "short"
 QUESTION_TYPE_LONG = "long"
 QUESTION_TYPES = (QUESTION_TYPE_SHORT, QUESTION_TYPE_LONG)
+
+# The only section with per-style long prompts (technical writing, case study).
+SECTION_D = "D"
 
 
 def question_indexes() -> list[IndexModel]:

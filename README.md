@@ -19,19 +19,20 @@ QuestionBankPSC.pdf  (private, supplied by you)
         ▼
   questions ──► jobs (lease queue, one job per question)
                    │
-        ┌──────────┴──────────┐
-        ▼                     ▼
-   short lane            long lane
- (GEMINI_MODEL_SHORT) (GEMINI_MODEL_LONG)
-        │                     │
-        └──────────┬──────────┘
+     ┌──────────┴───────────┐
+     ▼                      ▼
+ short lane            long lane
+     │                      │
+     └──────────┬───────────┘
                    ▼
                 answers  ──►  FastAPI admin API
 ```
 
-- **Two independent lanes.** Short (5-mark) and long (10-mark) questions are generated
-  with different models, prompts, token budgets and quota counters, so one category can
-  never exhaust the other's provider quota.
+- **Independent lanes.** Short (5-mark) and long (10-mark) each have their own model,
+  prompt, token budget and quota counter, so one lane can never exhaust another's
+  provider quota. Section D (technical writing and case studies) is queued as `long`;
+  only its prompt differs, chosen by topic (proposal / essay / views) or, for a case
+  study, by subject.
 - **Durable queue.** Jobs are claimed atomically with a lease in MongoDB, so a worker can
   be killed at any moment. A crashed lane is logged and restarted; expired leases are
   returned to the queue by a janitor.

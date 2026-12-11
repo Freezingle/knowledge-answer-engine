@@ -26,15 +26,14 @@ from app.db.schema import (
     PLAN_DOC_ID,
     QUESTION_STATUS_ANSWERED,
     QUESTION_STATUS_FAILED,
-    QUESTION_TYPE_LONG,
-    QUESTION_TYPE_SHORT,
+    QUESTION_TYPES,
     QUESTIONS,
 )
 from app.worker.scheduler import category_limits, compute_day_plan, days_remaining
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[AdminOnly])
 
-_CATEGORIES = (QUESTION_TYPE_SHORT, QUESTION_TYPE_LONG)
+_CATEGORIES = QUESTION_TYPES
 
 
 async def _category_report(
