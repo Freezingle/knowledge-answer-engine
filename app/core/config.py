@@ -20,10 +20,12 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
+    expose_api_docs: bool = True
 
-    mongodb_uri: SecretStr
-    mongodb_db_name: str = "loksewa_ai"
-    mongodb_server_selection_timeout_ms: int = Field(default=5000, ge=100)
+    database_url: SecretStr
+    postgres_connect_timeout_s: float = Field(default=5.0, gt=0)
+    postgres_pool_min_size: int = Field(default=1, ge=1)
+    postgres_pool_max_size: int = Field(default=10, ge=1)
 
     admin_api_key: SecretStr
 
@@ -57,9 +59,19 @@ class Settings(BaseSettings):
     short_requests_per_minute: int = Field(default=5, ge=1)
     short_requests_per_day: int = Field(default=20, ge=1)
     short_concurrency: int = Field(default=1, ge=1)
+    short_batch_size: int = Field(default=1, ge=1, le=20)
     long_requests_per_minute: int = Field(default=5, ge=1)
     long_requests_per_day: int = Field(default=20, ge=1)
     long_concurrency: int = Field(default=1, ge=1)
+    long_batch_size: int = Field(default=1, ge=1, le=10)
+    worker_requests_per_hour: int = Field(default=5, ge=0)
+    worker_rate_limit_base_s: float = Field(default=300.0, ge=5.0)
+    worker_rate_limit_max_s: float = Field(default=1800.0, ge=30.0)
+    agy_bin_path: str = "/home/dpx/.local/bin/agy"
+    agy_profile_home: str | None = None
+    cloudflare_api_token: SecretStr | None = None
+    cloudflare_zone_id: str | None = None
+    cloudflare_analytics_host: str = "loksewa.dipesh-acharya.com.np"
 
     # The whole bank must be answered within this many days from the first run.
     # 90 leaves room for an 89-day free-tier plan (1,768 short at 20 requests/day).
@@ -84,10 +96,10 @@ class Settings(BaseSettings):
     # A timed-out request may already have been counted upstream, so the job is put
     # back with this cooldown instead of being retried within seconds.
     worker_timeout_cooldown_s: float = Field(default=900.0, gt=0)
-    # Which end of the queue this worker takes jobs from. Safe with a shared MongoDB
-    # in either direction: a claim is an atomic lease, so two workers never answer the
-    # same question. Set it to "reverse" on the second machine to work the bank from
-    # the last chapter upward while the first works down from the first chapter.
+    # Which end of the queue this worker takes jobs from. Safe with a shared PostgreSQL
+    # database in either direction: a claim uses FOR UPDATE SKIP LOCKED, so two workers
+    # never answer the same question. Set it to "reverse" on the second machine to work
+    # the bank from the last chapter upward while the first works down from the first.
     worker_claim_direction: Literal["forward", "reverse"] = "forward"
     # Whose daily quota budget this worker spends. Unset keeps one shared budget per
     # category, correct for a single API key. Give each machine a distinct name when

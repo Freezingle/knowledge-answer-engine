@@ -1,24 +1,21 @@
 import asyncio
 from datetime import UTC, datetime
 
-from app.db.schema import JOBS
-from app.worker.main import WORKERS_COLLECTION, Worker
-from app.worker.pipeline import AnswerPipeline, claim_sort
+from app.worker.main import Worker
+from app.worker.pipeline import AnswerPipeline, claim_direction
 
 
 async def test_beat_upserts_liveness_record(settings, fake_db):
     worker = Worker(fake_db, settings)
     await worker.beat()
 
-    [(flt, update, upsert)] = fake_db[WORKERS_COLLECTION].updates
-    assert flt == {"_id": worker.worker_id}
-    assert upsert is True
-    assert "last_seen_at" in update["$set"]
-    assert "started_at" in update["$setOnInsert"]
+    [beat] = fake_db.worker_beats
+    assert beat["id"] == worker.worker_id
+    assert beat["last_seen_at"] >= beat["started_at"]
 
 
 async def test_beat_swallows_database_errors(settings, fake_db):
-    fake_db[WORKERS_COLLECTION].fail = True
+    fake_db.fail = True
     await Worker(fake_db, settings).beat()  # must not raise
 
 
@@ -30,14 +27,14 @@ async def test_run_beats_repeatedly_until_stopped(settings, fake_db):
     stop.set()
     await asyncio.wait_for(task, timeout=2)
 
-    assert len(fake_db[WORKERS_COLLECTION].updates) >= 2
+    assert len(fake_db.worker_beats) >= 2
 
 
 async def test_run_exits_promptly_when_already_stopped(settings, fake_db):
     stop = asyncio.Event()
     stop.set()
     await asyncio.wait_for(Worker(fake_db, settings).run(stop), timeout=1)
-    assert fake_db[WORKERS_COLLECTION].updates == []
+    assert fake_db.worker_beats == []
 
 
 async def test_configured_worker_id_is_used(settings, fake_db):
@@ -45,9 +42,10 @@ async def test_configured_worker_id_is_used(settings, fake_db):
     assert Worker(fake_db, settings).worker_id == "worker-fixed"
 
 
-def test_claim_sort_defaults_to_top_of_the_bank():
-    assert claim_sort("forward")[-1] == ("_id", 1)
-    assert claim_sort("forward") == claim_sort("anything-unknown")
+def test_claim_direction_defaults_to_forward():
+    assert claim_direction("forward") == "forward"
+    assert claim_direction("anything-unknown") == "forward"
+    assert claim_direction("reverse") == "reverse"
 
 
 async def test_reverse_direction_claims_the_bottom_of_the_bank(settings, fake_db):
@@ -56,17 +54,17 @@ async def test_reverse_direction_claims_the_bottom_of_the_bank(settings, fake_db
 
     await pipeline.claim("short", datetime.now(UTC))
 
-    [(filt, _update, sort)] = fake_db[JOBS].claims
-    assert filt["question_type"] == "short"
-    assert sort == [("priority", 1), ("available_at", 1), ("_id", -1)]
+    [claim] = fake_db.claims
+    assert claim["category"] == "short"
+    assert claim["direction"] == "reverse"
 
 
 async def test_done_jobs_record_the_quota_owner_that_paid(settings, fake_db):
     settings.worker_quota_owner = "laptop"
     pipeline = AnswerPipeline(fake_db, settings, gemini=None, prompts=None, worker_id="w1")
 
-    await pipeline._mark_done({"_id": "job-1", "question_key": "q1"}, datetime.now(UTC))
+    await pipeline._mark_done({"id": 1, "question_key": "q1"}, datetime.now(UTC))
 
-    [(flt, update, _upsert)] = fake_db[JOBS].updates
-    assert flt == {"_id": "job-1"}
-    assert update["$set"]["completed_by"] == "laptop"
+    [done] = fake_db.done_updates
+    assert done["job_id"] == 1
+    assert done["completed_by"] == "laptop"

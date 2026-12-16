@@ -24,7 +24,7 @@ from functools import partial
 
 from app.core.config import Settings
 from app.core.logging import format_npt
-from app.db.schema import QUESTION_TYPES
+from app.db.schema import QUESTION_TYPE_LONG, QUESTION_TYPE_SHORT
 from app.worker.gemini import GeminiClient
 from app.worker.pipeline import AnswerPipeline
 from app.worker.prompts import PromptStore
@@ -79,7 +79,7 @@ class GenerationRunner:
         await self._ensure_plan(stop)
 
         tasks: list[asyncio.Task] = []
-        for category in QUESTION_TYPES:
+        for category in (QUESTION_TYPE_SHORT, QUESTION_TYPE_LONG):
             lane = limits[category]
             quota = DailyQuota(self.db, lane, self.settings.worker_quota_owner)
             limiter = LaneLimiter(quota, lane.requests_per_minute)
@@ -103,10 +103,10 @@ class GenerationRunner:
         )
 
         logger.info(
-            "Generation runner started (%s)",
-            ", ".join(
-                f"{category}={limits[category].model}" for category in limits
-            ),
+            "Generation runner started (short=%s, long=%s, deadline=%s days)",
+            self.settings.gemini_model_short,
+            self.settings.gemini_model_long,
+            self.settings.answer_deadline_days,
         )
         try:
             await asyncio.gather(*tasks)
@@ -176,6 +176,7 @@ class GenerationRunner:
         quota_logged_for_day: str | None = None
         hour_key: str | None = None
         calls_this_hour = 0
+        rate_limit_streak = 0
 
         while not stop.is_set():
             try:
@@ -240,18 +241,33 @@ class GenerationRunner:
                     await sleep_or_stop(stop, seconds)
                     continue
 
-                outcome = await self.pipeline.process_one(limits, quota, datetime.now(UTC))
+                if limits.batch_size > 1:
+                    outcome = await self.pipeline.process_batch(
+                        limits, quota, datetime.now(UTC), batch_size=limits.batch_size
+                    )
+                else:
+                    outcome = await self.pipeline.process_one(limits, quota, datetime.now(UTC))
 
                 if outcome.status == "idle":
                     await quota.release(datetime.now(UTC))
                     await sleep_or_stop(stop, self.settings.worker_poll_interval_s)
+                elif outcome.status == "success":
+                    rate_limit_streak = 0
                 elif outcome.status == "rate_limited":
-                    logger.warning(
-                        "%s lane paused for %.0fs after provider rate limit.",
-                        limits.category,
-                        outcome.delay_s,
+                    rate_limit_streak += 1
+                    pause_s = min(
+                        self.settings.worker_rate_limit_max_s,
+                        outcome.delay_s * (2 ** min(3, rate_limit_streak - 1)),
                     )
-                    limiter.pause(outcome.delay_s)
+                    logger.warning(
+                        "%s lane hit provider quota/rate limit (streak=%d); pausing %.1f min "
+                        "until next probe (jobs preserved, no attempts lost).",
+                        limits.category,
+                        rate_limit_streak,
+                        pause_s / 60.0,
+                    )
+                    limiter.pause(pause_s)
+                    await sleep_or_stop(stop, pause_s)
                 elif outcome.status == "config_error":
                     logger.critical(
                         "%s lane blocked by a Gemini configuration error; pausing "
@@ -264,16 +280,14 @@ class GenerationRunner:
                 elif outcome.status in {"retry", "failed"}:
                     logger.debug("%s lane outcome: %s", limits.category, outcome.status)
 
-                if outcome.sent:
+                if outcome.sent and outcome.status != "rate_limited":
                     calls_this_hour += 1
-                    if calls_this_hour >= REQUESTS_PER_HOUR:
+                    hourly_cap = self.settings.worker_requests_per_hour
+                    if hourly_cap > 0 and calls_this_hour >= hourly_cap:
                         boundary = next_hour_boundary(datetime.now(UTC))
-                        seconds = max(
-                            0.0, (boundary - datetime.now(UTC)).total_seconds()
-                        )
+                        seconds = max(0.0, (boundary - datetime.now(UTC)).total_seconds())
                         logger.info(
-                            "%s lane: sent %s requests this hour; sleeping %.0f min "
-                            "until %s.",
+                            "%s lane: sent %s requests this hour; sleeping %.0f min until %s.",
                             limits.category,
                             calls_this_hour,
                             seconds / 60,

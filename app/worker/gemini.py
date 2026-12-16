@@ -119,6 +119,8 @@ class GeminiClient:
         temperature: float,
         thinking_level: str | None = None,
         system_instruction: str | None = None,
+        response_mime_type: str | None = None,
+        response_schema: dict | None = None,
     ) -> GenerationResult:
         generation_config: dict = {
             "temperature": temperature,
@@ -128,6 +130,10 @@ class GeminiClient:
             # Gemini 3+ uses thinkingLevel; thinkingBudget is deprecated for these
             # models and can intermittently return 400 INVALID_ARGUMENT.
             generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
+        if response_mime_type:
+            generation_config["responseMimeType"] = response_mime_type
+        if response_schema:
+            generation_config["responseSchema"] = response_schema
         body: dict = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": generation_config,
@@ -139,9 +145,7 @@ class GeminiClient:
         try:
             response = await self._client.post(url, json=body)
         except httpx.TimeoutException as exc:
-            raise TimeoutGeminiError(
-                f"Gemini request timed out: {type(exc).__name__}"
-            ) from exc
+            raise TimeoutGeminiError(f"Gemini request timed out: {type(exc).__name__}") from exc
         except httpx.HTTPError as exc:
             raise RetryableGeminiError(f"Gemini transport error: {type(exc).__name__}") from exc
 

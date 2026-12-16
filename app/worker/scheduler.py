@@ -3,7 +3,7 @@
 Two guarantees:
 
 1. **No quota surprises.** Each category (short/long) has its own RPM spacing and a
-   daily request cap persisted in MongoDB under ``generation_counters``. The worker
+   daily request cap persisted in PostgreSQL under ``generation_counters``. The worker
    reserves a request before calling Gemini, so restarts and multiple worker processes
    cannot exceed the provider's daily limit for that model.
 2. **Finish within the deadline.** ``ANSWER_DEADLINE_DAYS`` is stored once, when the
@@ -25,16 +25,8 @@ from datetime import UTC, datetime, timedelta
 from datetime import time as day_time
 from zoneinfo import ZoneInfo
 
-from pymongo.errors import DuplicateKeyError
-
 from app.core.config import Settings
 from app.db.schema import (
-    GENERATION_COUNTERS,
-    JOB_STATUS_DONE,
-    JOB_STATUS_PENDING,
-    JOB_STATUS_PROCESSING,
-    JOBS,
-    PIPELINE_STATE,
     PLAN_DOC_ID,
     QUESTION_TYPE_LONG,
     QUESTION_TYPE_SHORT,
@@ -59,11 +51,9 @@ class CategoryLimits:
     max_output_tokens: int
     thinking_level: str
     prompt_path: str
-    # Section D has one prompt per style. Pairs are (keyword, prompt path), checked in
-    # order against "<topic> <subject>", so a technical-writing style matches on topic
-    # and a case study (whose topics are domains) matches on its subject. Only Section D
-    # questions are eligible, so a keyword can never capture a question from another
-    # section.
+    batch_size: int = 1
+    # (substring, prompt_path) matched case-insensitively against "<topic> <subject>".
+    # Only Section D questions are eligible, so keywords never match other sections.
     topic_prompts: tuple[tuple[str, str], ...] = ()
 
     def prompt_path_for(
@@ -105,6 +95,7 @@ def category_limits(settings: Settings) -> dict[str, CategoryLimits]:
             max_output_tokens=settings.gemini_short_max_output_tokens,
             thinking_level=settings.gemini_short_thinking_level,
             prompt_path=settings.short_prompt_path,
+            batch_size=settings.short_batch_size,
         ),
         QUESTION_TYPE_LONG: CategoryLimits(
             category=QUESTION_TYPE_LONG,
@@ -115,6 +106,7 @@ def category_limits(settings: Settings) -> dict[str, CategoryLimits]:
             max_output_tokens=settings.gemini_long_max_output_tokens,
             thinking_level=settings.gemini_long_thinking_level,
             prompt_path=settings.long_prompt_path,
+            batch_size=settings.long_batch_size,
             # Keywords stay specific: a bare "view" would also match Section C topics
             # such as "3D Geometry and Viewing".
             topic_prompts=(
@@ -130,11 +122,7 @@ def category_limits(settings: Settings) -> dict[str, CategoryLimits]:
 def compute_day_plan(
     *, category: str, remaining: int, done_today: int, days_left: int, daily_cap: int
 ) -> DayPlan:
-    """Pure pacing calculation (easy to test without a database).
-
-    The lane runs at the full safe cap (that is the fastest the provider quota allows),
-    and the deadline is used as a feasibility check rather than a throttle.
-    """
+    """Pure pacing calculation (easy to test without a database)."""
     days = max(1, days_left)
     cap = max(1, daily_cap)
     projected = 0 if remaining == 0 else max(1, -(-remaining // cap))
@@ -196,13 +184,7 @@ class DailyQuotaExhausted(Exception):
 
 
 class DailyQuota:
-    """Persisted per-day request budget for one category/model.
-
-    The budget belongs to an ``owner`` when one is configured, because the provider's
-    quota is per API key/project: two machines on different keys must not share one
-    counter, or the second key's allowance goes unspent. With no owner the counter is
-    shared per category, which is right for a single key.
-    """
+    """Persisted per-day request budget for one category/model."""
 
     def __init__(self, db, limits: CategoryLimits, owner: str | None = None) -> None:
         self.db = db
@@ -219,56 +201,31 @@ class DailyQuota:
 
     async def reserve(self, now: datetime) -> None:
         """Atomically reserve one request; raise if today's cap is reached."""
-        limit = self.limits.requests_per_day
-        try:
-            document = await self.db[GENERATION_COUNTERS].find_one_and_update(
-                {"_id": self._id(now), "requests": {"$lt": limit}},
-                {
-                    "$inc": {"requests": 1},
-                    "$setOnInsert": {
-                        "day": self._day_key(now),
-                        "category": self.limits.category,
-                        "owner": self.owner,
-                        "model": self.limits.model,
-                        "succeeded": 0,
-                        "failed": 0,
-                        "prompt_tokens": 0,
-                        "candidate_tokens": 0,
-                        "created_at": now,
-                    },
-                },
-                upsert=True,
-                return_document=True,
-            )
-        except DuplicateKeyError as exc:
-            # Document exists at the cap; the upsert could not insert it again.
-            raise DailyQuotaExhausted(self.limits.category) from exc
-        if document is None:
+        reserved = await self.db.reserve_quota(
+            counter_id=self._id(now),
+            day=self._day_key(now),
+            category=self.limits.category,
+            owner=self.owner,
+            model=self.limits.model,
+            limit=self.limits.requests_per_day,
+            now=now,
+        )
+        if not reserved:
             raise DailyQuotaExhausted(self.limits.category)
 
     async def release(self, now: datetime) -> None:
         """Refund a reserved request that was never sent (idle claim or cached answer)."""
-        await self.db[GENERATION_COUNTERS].update_one(
-            {"_id": self._id(now), "requests": {"$gt": 0}},
-            {"$inc": {"requests": -1}},
-        )
+        await self.db.release_quota(self._id(now))
 
     async def record_success(self, now: datetime, usage: Usage) -> None:
-        await self.db[GENERATION_COUNTERS].update_one(
-            {"_id": self._id(now)},
-            {
-                "$inc": {
-                    "succeeded": 1,
-                    "prompt_tokens": usage.prompt_tokens,
-                    "candidate_tokens": usage.candidate_tokens,
-                }
-            },
+        await self.db.record_quota_success(
+            self._id(now),
+            usage.prompt_tokens,
+            usage.candidate_tokens,
         )
 
     async def record_failure(self, now: datetime) -> None:
-        await self.db[GENERATION_COUNTERS].update_one(
-            {"_id": self._id(now)}, {"$inc": {"failed": 1}}
-        )
+        await self.db.record_quota_failure(self._id(now))
 
 
 class LaneLimiter:
@@ -301,55 +258,35 @@ class Planner:
         self.settings = settings
 
     async def ensure_plan(self, now: datetime) -> None:
-        """Create the plan once, and let a changed deadline apply from the start date.
-
-        The start date is never reset on restart, so changing ANSWER_DEADLINE_DAYS
-        adjusts the deadline without giving the bank a fresh full window.
-        """
-        existing = await self.db[PIPELINE_STATE].find_one({"_id": PLAN_DOC_ID})
-        started_at = existing.get("started_at", now) if existing else now
+        existing = await self.db.get_plan(PLAN_DOC_ID)
+        started_at = existing["started_at"] if existing else now
         deadline = started_at + timedelta(days=self.settings.answer_deadline_days)
-        await self.db[PIPELINE_STATE].update_one(
-            {"_id": PLAN_DOC_ID},
-            {
-                "$set": {
-                    "deadline_at": deadline,
-                    "deadline_days": self.settings.answer_deadline_days,
-                },
-                "$setOnInsert": {"started_at": started_at, "created_at": now},
-            },
-            upsert=True,
+        await self.db.upsert_plan(
+            PLAN_DOC_ID,
+            started_at,
+            deadline,
+            self.settings.answer_deadline_days,
+            now,
         )
 
     async def deadline(self) -> datetime | None:
-        document = await self.db[PIPELINE_STATE].find_one({"_id": PLAN_DOC_ID})
-        if not document:
-            return None
-        return document.get("deadline_at")
+        row = await self.db.get_plan(PLAN_DOC_ID)
+        return row.get("deadline_at") if row else None
 
     @staticmethod
     def _days_left(deadline: datetime, now: datetime) -> int:
-        # Keep at least one day so the target calculation never divides by zero.
         return max(1, days_remaining(deadline, now))
 
     async def plan(self, limits: CategoryLimits, now: datetime) -> DayPlan:
         deadline = await self.deadline() or (
             now + timedelta(days=self.settings.answer_deadline_days)
         )
-        types = [JOB_STATUS_PENDING, JOB_STATUS_PROCESSING]
-        remaining = await self.db[JOBS].count_documents(
-            {"question_type": limits.category, "status": {"$in": types}}
+        remaining = await self.db.count_remaining_jobs(limits.category)
+        done_today = await self.db.count_done_jobs_since(
+            limits.category,
+            start_of_quota_day(now),
+            self.settings.worker_quota_owner,
         )
-        done_today_query: dict = {
-            "question_type": limits.category,
-            "status": JOB_STATUS_DONE,
-            "finished_at": {"$gte": start_of_quota_day(now)},
-        }
-        # With a quota owner, this lane is paced against its own day's work; otherwise
-        # every worker's answers count towards one shared daily target.
-        if self.settings.worker_quota_owner:
-            done_today_query["completed_by"] = self.settings.worker_quota_owner
-        done_today = await self.db[JOBS].count_documents(done_today_query)
         return compute_day_plan(
             category=limits.category,
             remaining=remaining,

@@ -1,7 +1,6 @@
 from datetime import UTC, datetime
 
 import pytest
-from pymongo.errors import DuplicateKeyError
 
 from app.worker.scheduler import (
     CategoryLimits,
@@ -75,9 +74,7 @@ def test_quota_day_rolls_at_pacific_midnight_not_utc():
     just_after_utc_midnight = datetime(2026, 12, 8, 0, 5, tzinfo=UTC)
 
     assert quota_day_key(just_after_utc_midnight) == "2026-12-07"
-    assert start_of_quota_day(just_after_utc_midnight) == datetime(
-        2026, 12, 7, 8, 0, tzinfo=UTC
-    )
+    assert start_of_quota_day(just_after_utc_midnight) == datetime(2026, 12, 7, 8, 0, tzinfo=UTC)
     assert quota_day_key(datetime(2026, 12, 8, 8, 5, tzinfo=UTC)) == "2026-12-08"
 
 
@@ -101,43 +98,64 @@ def test_retry_delay_honours_retry_after_and_caps_backoff():
     assert 3600 <= retry_delay(10, 30) <= 4320
 
 
-class FakeCounters:
-    """Mimics the atomic reserve upsert closely enough to test quota semantics."""
-
-    def __init__(self) -> None:
-        self.docs: dict[str, dict] = {}
-
-    async def find_one_and_update(self, flt, update, upsert=False, return_document=None):
-        key = flt["_id"]
-        limit = flt["requests"]["$lt"]
-        document = self.docs.get(key)
-        if document is None:
-            if not upsert:
-                return None
-            document = {"_id": key, **update.get("$setOnInsert", {}), "requests": 0}
-            self.docs[key] = document
-        if document["requests"] >= limit:
-            raise DuplicateKeyError("quota document already at cap")
-        document["requests"] += update["$inc"]["requests"]
-        return document
-
-    async def update_one(self, flt, update):
-        key = flt["_id"]
-        document = self.docs.get(key)
-        if document is None:
-            return
-        if "$gt" in flt.get("requests", {}) and document["requests"] <= flt["requests"]["$gt"]:
-            return
-        for field, delta in update.get("$inc", {}).items():
-            document[field] = document.get(field, 0) + delta
-
-
 class FakeDb:
-    def __init__(self) -> None:
-        self.counters = FakeCounters()
+    """Mimics atomic quota reservation in PostgreSQL."""
 
-    def __getitem__(self, name):
-        return self.counters
+    def __init__(self) -> None:
+        self.counters: dict[str, dict] = {}
+
+    async def reserve_quota(
+        self,
+        *,
+        counter_id: str,
+        day: str,
+        category: str,
+        owner: str | None,
+        model: str,
+        limit: int,
+        now,
+    ) -> bool:
+        doc = self.counters.get(counter_id)
+        if doc is None:
+            if limit < 1:
+                return False
+            self.counters[counter_id] = {
+                "id": counter_id,
+                "day": day,
+                "category": category,
+                "owner": owner,
+                "model": model,
+                "requests": 1,
+                "succeeded": 0,
+                "failed": 0,
+                "prompt_tokens": 0,
+                "candidate_tokens": 0,
+                "created_at": now,
+            }
+            return True
+        if doc["requests"] >= limit:
+            return False
+        doc["requests"] += 1
+        return True
+
+    async def release_quota(self, counter_id: str) -> None:
+        doc = self.counters.get(counter_id)
+        if doc and doc["requests"] > 0:
+            doc["requests"] -= 1
+
+    async def record_quota_success(
+        self, counter_id: str, prompt_tokens: int, candidate_tokens: int
+    ) -> None:
+        doc = self.counters.get(counter_id)
+        if doc:
+            doc["succeeded"] += 1
+            doc["prompt_tokens"] += prompt_tokens
+            doc["candidate_tokens"] += candidate_tokens
+
+    async def record_quota_failure(self, counter_id: str) -> None:
+        doc = self.counters.get(counter_id)
+        if doc:
+            doc["failed"] += 1
 
 
 def _limits(per_day: int = 2) -> CategoryLimits:
@@ -181,8 +199,8 @@ async def test_each_quota_owner_gets_its_own_daily_allowance():
         await mine.reserve(now)
     await friends.reserve(now)  # a different key has its own budget
 
-    assert set(db.counters.docs) == {"laptop:short:2026-12-07", "friend:short:2026-12-07"}
-    assert next(iter(db.counters.docs.values()))["owner"] == "laptop"
+    assert set(db.counters) == {"laptop:short:2026-12-07", "friend:short:2026-12-07"}
+    assert next(iter(db.counters.values()))["owner"] == "laptop"
 
 
 async def test_releasing_an_unused_reservation_refunds_the_request():
@@ -194,7 +212,7 @@ async def test_releasing_an_unused_reservation_refunds_the_request():
     await quota.release(now)
     await quota.reserve(now)  # would raise if the refund did not happen
 
-    assert next(iter(db.counters.docs.values()))["requests"] == 1
+    assert next(iter(db.counters.values()))["requests"] == 1
 
 
 def test_category_limits_has_one_lane_per_question_type(settings):

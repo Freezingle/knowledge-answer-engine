@@ -23,9 +23,7 @@ class _NptFormatter(logging.Formatter):
     """Formatter whose ``asctime`` is Nepal time rather than the host's zone."""
 
     def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
-        return datetime.fromtimestamp(record.created, tz=NPT).strftime(
-            datefmt or _LOG_DATE_FORMAT
-        )
+        return datetime.fromtimestamp(record.created, tz=NPT).strftime(datefmt or _LOG_DATE_FORMAT)
 
 
 def configure_logging(level: str = "INFO") -> None:
@@ -42,4 +40,5 @@ def configure_logging(level: str = "INFO") -> None:
     # Keep third-party chatter out of INFO logs. Never log request bodies or headers
     # here: they can contain the admin key and, later, AI provider keys.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("pymongo").setLevel(logging.WARNING)
+    logging.getLogger("psycopg").setLevel(logging.WARNING)
+    logging.getLogger("psycopg.pool").setLevel(logging.WARNING)

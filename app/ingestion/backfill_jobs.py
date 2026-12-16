@@ -1,11 +1,11 @@
-"""Create jobs for questions in the ``questions`` collection that have none.
+"""Create jobs in PostgreSQL for questions in ``questions`` that have none.
 
 Usage::
 
     python -m app.ingestion.backfill_jobs             # queue missing jobs
     python -m app.ingestion.backfill_jobs --dry-run   # report only, do not write
 
-Useful after questions were inserted directly into MongoDB, or when a job was
+Useful after questions were inserted directly into PostgreSQL, or when a job was
 deleted while its question remained. The job shape matches ``app.ingestion.seed``
 and is keyed by ``question_key``, so re-running is idempotent and never duplicates
 a job or resets an existing one.
@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db import schema
-from app.db.mongodb import create_client, get_database
+from app.db.postgres import create_database
 
 logger = logging.getLogger(__name__)
 
@@ -43,17 +43,14 @@ async def backfill(db, *, dry_run: bool, now: datetime | None = None) -> dict[st
         "jobs_inserted": 0,
     }
 
-    existing_keys = set(await db[schema.JOBS].distinct("question_key"))
-    cursor = db[schema.QUESTIONS].find(
-        {},
-        {
-            "question_key": 1,
-            "question_type": 1,
-            "_id": 1,
-        },
-    )
+    async with db.pool.connection() as conn:
+        cur = await conn.execute("SELECT question_key FROM jobs")
+        existing_keys = {row["question_key"] for row in await cur.fetchall()}
 
-    async for question in cursor:
+        cur = await conn.execute("SELECT id, question_key, question_type FROM questions")
+        questions = await cur.fetchall()
+
+    for question in questions:
         stats["questions_total"] += 1
         key = question.get("question_key")
         if not key:
@@ -74,7 +71,7 @@ async def backfill(db, *, dry_run: bool, now: datetime | None = None) -> dict[st
 
         job = {
             "question_key": key,
-            "question_id": question["_id"],
+            "question_id": question["id"],
             "question_type": question_type,
             "status": schema.JOB_STATUS_PENDING,
             "priority": _JOB_PRIORITY[question_type],
@@ -87,12 +84,7 @@ async def backfill(db, *, dry_run: bool, now: datetime | None = None) -> dict[st
             "updated_at": now,
             "finished_at": None,
         }
-        result = await db[schema.JOBS].update_one(
-            {"question_key": key},
-            {"$setOnInsert": job},
-            upsert=True,
-        )
-        if result.upserted_id is not None:
+        if await db.upsert_job(job):
             stats["jobs_inserted"] += 1
             existing_keys.add(key)
 
@@ -103,9 +95,9 @@ async def _main(args: argparse.Namespace) -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
 
-    client = create_client(settings)
+    db = create_database(settings)
+    await db.open(wait=True)
     try:
-        db = get_database(client, settings)
         if not args.dry_run:
             await schema.ensure_schema(db)
         stats = await backfill(db, dry_run=args.dry_run)
@@ -117,7 +109,7 @@ async def _main(args: argparse.Namespace) -> None:
             f"{stats['jobs_inserted']}."
         )
     finally:
-        await client.close()
+        await db.close()
 
 
 def main() -> None:

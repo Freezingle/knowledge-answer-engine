@@ -7,7 +7,7 @@ from app.core.config import Settings
 def _make(**overrides) -> Settings:
     base = {
         "_env_file": None,
-        "mongodb_uri": "mongodb://localhost:27017",
+        "database_url": "postgresql://user:pass@localhost:5432/loksewa_ai",
         "admin_api_key": "a-sufficiently-long-key",
     }
     return Settings(**{**base, **overrides})
@@ -16,7 +16,7 @@ def _make(**overrides) -> Settings:
 def test_defaults_are_applied():
     s = _make()
     assert s.app_env == "development"
-    assert s.mongodb_db_name == "loksewa_ai"
+    assert s.postgres_connect_timeout_s == 5.0
     assert s.worker_heartbeat_interval_s == 30.0
 
 
@@ -45,13 +45,12 @@ def test_quota_owner_is_optional_and_blank_means_shared():
 def test_secrets_do_not_leak_in_repr():
     s = _make(admin_api_key="super-secret-admin-key-123")
     assert "super-secret-admin-key-123" not in repr(s)
-    assert "localhost:27017" not in repr(s)
+    assert "localhost:5432" not in repr(s)
 
 
 def test_settings_read_from_environment(monkeypatch):
-    monkeypatch.setenv("MONGODB_URI", "mongodb://env-host:27017")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@env-host:5432/from_env")
     monkeypatch.setenv("ADMIN_API_KEY", "key-from-the-environment-1")
-    monkeypatch.setenv("MONGODB_DB_NAME", "from_env")
     s = Settings(_env_file=None)
-    assert s.mongodb_db_name == "from_env"
+    assert "from_env" in s.database_url.get_secret_value()
     assert s.admin_api_key.get_secret_value() == "key-from-the-environment-1"

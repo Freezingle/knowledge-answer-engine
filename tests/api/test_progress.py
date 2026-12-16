@@ -5,174 +5,105 @@ import pytest
 
 from app.core.config import get_settings
 from app.main import create_app
-from tests.conftest import TEST_ADMIN_KEY
+from tests.conftest import TEST_ADMIN_KEY, FakeDatabase
 
 ADMIN_HEADERS = {"X-Admin-Key": TEST_ADMIN_KEY}
-
-
-class FakeCursor:
-    def __init__(self, docs: list[dict]) -> None:
-        self.docs = list(docs)
-
-    def sort(self, field: str, direction: int) -> "FakeCursor":
-        self.docs.sort(key=lambda doc: doc.get(field), reverse=direction < 0)
-        return self
-
-    def limit(self, count: int) -> "FakeCursor":
-        self.docs = self.docs[:count]
-        return self
-
-    async def to_list(self, length: int | None = None) -> list[dict]:
-        return self.docs[:length] if length else self.docs
-
-
-def _matches(doc: dict, query: dict) -> bool:
-    for field, expected in query.items():
-        actual = doc.get(field)
-        if isinstance(expected, dict):
-            if "$in" in expected and actual not in expected["$in"]:
-                return False
-        elif actual != expected:
-            return False
-    return True
-
-
-class FakeCollection:
-    def __init__(self, docs: list[dict] | None = None) -> None:
-        self.docs = list(docs or [])
-
-    async def count_documents(self, query: dict) -> int:
-        return sum(1 for doc in self.docs if _matches(doc, query))
-
-    async def find_one(self, query: dict) -> dict | None:
-        return next((doc for doc in self.docs if _matches(doc, query)), None)
-
-    def find(self, query: dict, projection: dict | None = None) -> FakeCursor:
-        return FakeCursor([doc for doc in self.docs if _matches(doc, query)])
-
-
-class FakeDatabase:
-    def __init__(self) -> None:
-        self.collections: dict[str, FakeCollection] = {}
-
-    def __getitem__(self, name: str) -> FakeCollection:
-        return self.collections.setdefault(name, FakeCollection())
-
-    def seed(self, name: str, docs: list[dict]) -> None:
-        self.collections[name] = FakeCollection(docs)
 
 
 @pytest.fixture
 def progress_db() -> FakeDatabase:
     now = datetime.now(UTC)
     db = FakeDatabase()
-    db.seed(
-        "pipeline_state",
-        [
-            {
-                "_id": "generation_plan",
-                "started_at": now,
-                "deadline_at": now + timedelta(days=60),
-            }
-        ],
-    )
-    db.seed(
-        "questions",
-        [
-            {
-                "question_key": "s1",
-                "question_type": "short",
-                "status": "answered",
-                "subject": "Computer Networks",
-                "topic": "1.2 Link Layer",
-                "number": 1,
-                "text": "What is ARP?",
-            },
-            {
-                "question_key": "s2",
-                "question_type": "short",
-                "status": "answered",
-                "subject": "Computer Networks",
-                "topic": "1.2 Link Layer",
-                "number": 2,
-                "text": "Explain MAC addressing.",
-            },
-            {
-                "question_key": "s3",
-                "question_type": "short",
-                "status": "failed",
-                "subject": "Computer Networks",
-                "topic": "1.3 Network Layer",
-                "number": 1,
-                "text": "Explain IPv4 fragmentation in detail.",
-            },
-            {
-                "question_key": "s4",
-                "question_type": "short",
-                "status": "queued",
-                "subject": "Computer Networks",
-                "topic": "1.3 Network Layer",
-                "number": 2,
-                "text": "What is CIDR?",
-            },
-            {
-                "question_key": "l1",
-                "question_type": "long",
-                "status": "answered",
-                "subject": "Computer Networks",
-                "topic": "1.1 Protocol Stack",
-                "number": 1,
-                "text": "Explain the OSI reference model.",
-            },
-            {
-                "question_key": "l2",
-                "question_type": "long",
-                "status": "queued",
-                "subject": "Computer Networks",
-                "topic": "1.1 Protocol Stack",
-                "number": 2,
-                "text": "Explain TCP/IP and compare it with OSI.",
-            },
-        ],
-    )
-    db.seed(
-        "jobs",
-        [
-            {"question_key": "s4", "question_type": "short", "status": "pending"},
-            {"question_key": "l2", "question_type": "long", "status": "pending"},
-            {
-                "question_key": "s3",
-                "question_type": "short",
-                "status": "failed",
-                "attempts": 3,
-                "last_error": "provider rejected the model",
-                "finished_at": now - timedelta(minutes=5),
-            },
-        ],
-    )
-    db.seed(
-        "generation_counters",
-        [
-            {
-                "_id": "short:today",
-                "day": now.strftime("%Y-%m-%d"),
-                "category": "short",
-                "requests": 4,
-                "succeeded": 2,
-                "failed": 1,
-                "prompt_tokens": 120,
-                "candidate_tokens": 300,
-            }
-        ],
-    )
-    db.seed(
-        "answers",
-        [
-            {"question_key": "s1"},
-            {"question_key": "s2"},
-            {"question_key": "l1"},
-        ],
-    )
+    db.plan = {
+        "id": "generation_plan",
+        "started_at": now,
+        "deadline_at": now + timedelta(days=60),
+    }
+    db.questions = [
+        {
+            "question_key": "s1",
+            "question_type": "short",
+            "status": "answered",
+            "subject": "Computer Networks",
+            "topic": "1.2 Link Layer",
+            "number": 1,
+            "text": "What is ARP?",
+        },
+        {
+            "question_key": "s2",
+            "question_type": "short",
+            "status": "answered",
+            "subject": "Computer Networks",
+            "topic": "1.2 Link Layer",
+            "number": 2,
+            "text": "Explain MAC addressing.",
+        },
+        {
+            "question_key": "s3",
+            "question_type": "short",
+            "status": "failed",
+            "subject": "Computer Networks",
+            "topic": "1.3 Network Layer",
+            "number": 1,
+            "text": "Explain IPv4 fragmentation in detail.",
+        },
+        {
+            "question_key": "s4",
+            "question_type": "short",
+            "status": "queued",
+            "subject": "Computer Networks",
+            "topic": "1.3 Network Layer",
+            "number": 2,
+            "text": "What is CIDR?",
+        },
+        {
+            "question_key": "l1",
+            "question_type": "long",
+            "status": "answered",
+            "subject": "Computer Networks",
+            "topic": "1.1 Protocol Stack",
+            "number": 1,
+            "text": "Explain the OSI reference model.",
+        },
+        {
+            "question_key": "l2",
+            "question_type": "long",
+            "status": "queued",
+            "subject": "Computer Networks",
+            "topic": "1.1 Protocol Stack",
+            "number": 2,
+            "text": "Explain TCP/IP and compare it with OSI.",
+        },
+    ]
+    db.jobs = [
+        {"question_key": "s4", "question_type": "short", "status": "pending"},
+        {"question_key": "l2", "question_type": "long", "status": "pending"},
+        {
+            "question_key": "s3",
+            "question_type": "short",
+            "status": "failed",
+            "attempts": 3,
+            "last_error": "provider rejected the model",
+            "finished_at": now - timedelta(minutes=5),
+        },
+    ]
+    db.counters = {
+        "short:today": {
+            "id": "short:today",
+            "day": now.strftime("%Y-%m-%d"),
+            "category": "short",
+            "requests": 4,
+            "succeeded": 2,
+            "failed": 1,
+            "prompt_tokens": 120,
+            "candidate_tokens": 300,
+        }
+    }
+    db.answers = [
+        {"question_key": "s1"},
+        {"question_key": "s2"},
+        {"question_key": "l1"},
+    ]
     return db
 
 
@@ -180,7 +111,7 @@ def progress_db() -> FakeDatabase:
 async def progress_client(settings, progress_db):
     from app.api.dependencies import get_db
 
-    app = create_app()
+    app = create_app(settings)
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_db] = lambda: progress_db
     transport = httpx.ASGITransport(app=app)

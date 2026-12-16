@@ -125,3 +125,64 @@ async def test_run_rejects_a_broken_prompt_before_touching_the_queue(settings, t
 
     with pytest.raises(RuntimeError, match="short lane"):
         await _runner(settings).run(stop)
+
+
+async def test_lane_backs_off_exponentially_on_rate_limit_and_resets_on_success(
+    settings, monkeypatch
+):
+    settings.worker_rate_limit_base_s = 100.0
+    settings.worker_rate_limit_max_s = 500.0
+    settings.worker_requests_per_hour = 0
+    stop = asyncio.Event()
+    limits = category_limits(settings)["short"]
+    pauses: list[float] = []
+    sleeps: list[float] = []
+
+    class AlwaysWorkPlanner:
+        async def plan(self, lane_limits, now):
+            return DayPlan(
+                category=lane_limits.category,
+                remaining=100,
+                done_today=0,
+                target_today=200,
+                days_left=90,
+                at_risk=False,
+                projected_days=1,
+            )
+
+    class RateLimitedThenSuccessPipeline:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def process_one(self, lane_limits, quota, now):
+            self.calls += 1
+            if self.calls <= 3:
+                return Outcome("rate_limited", delay_s=100.0, sent=True)
+            if self.calls == 4:
+                return Outcome("success", sent=True)
+            stop.set()
+            return Outcome("rate_limited", delay_s=100.0, sent=True)
+
+    class RecordingLimiter:
+        async def acquire(self, now):
+            return None
+
+        def pause(self, seconds):
+            pauses.append(seconds)
+
+    async def fake_sleep(stop_event, seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(runner_module, "sleep_or_stop", fake_sleep)
+    runner = _runner(settings)
+    runner.planner = AlwaysWorkPlanner()
+    runner.pipeline = RateLimitedThenSuccessPipeline()
+
+    await asyncio.wait_for(
+        runner._lane(stop, limits, quota=None, limiter=RecordingLimiter()),
+        timeout=1,
+    )
+
+    # Streak 1 -> 100s, streak 2 -> 200s, streak 3 -> 400s, success resets streak, next -> 100s
+    assert pauses == [100.0, 200.0, 400.0, 100.0]
+    assert sleeps == [100.0, 200.0, 400.0, 100.0]

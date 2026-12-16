@@ -1,4 +1,4 @@
-"""Seed MongoDB with questions from the question-bank PDF and enqueue generation jobs.
+"""Seed PostgreSQL with questions from the question-bank PDF and enqueue generation jobs.
 
 Usage::
 
@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db import schema
-from app.db.mongodb import create_client, get_database
+from app.db.postgres import create_database
 from app.ingestion.parser import extract_text_from_pdf, parse_question_bank
 
 logger = logging.getLogger(__name__)
@@ -58,20 +58,15 @@ async def seed(db, questions: list, *, dry_run: bool) -> dict[str, int]:
             stats["questions_inserted"] += 1
             continue
 
-        question_result = await db[schema.QUESTIONS].update_one(
-            {"question_key": key},
-            {"$setOnInsert": document},
-            upsert=True,
-        )
-        if question_result.upserted_id is None:
-            stats["questions_existing"] += 1
-        else:
+        question_id, inserted_q = await db.upsert_question(document)
+        if inserted_q:
             stats["questions_inserted"] += 1
-        question_doc = await db[schema.QUESTIONS].find_one({"question_key": key}, {"_id": 1})
+        else:
+            stats["questions_existing"] += 1
 
         job = {
             "question_key": key,
-            "question_id": question_doc["_id"],
+            "question_id": question_id,
             "question_type": question.question_type,
             "status": schema.JOB_STATUS_PENDING,
             "priority": _JOB_PRIORITY.get(question.question_type, 9),
@@ -80,16 +75,12 @@ async def seed(db, questions: list, *, dry_run: bool) -> dict[str, int]:
             "lease_owner": None,
             "lease_expires_at": None,
             "last_error": None,
+            "completed_by": None,
             "created_at": now,
             "updated_at": now,
             "finished_at": None,
         }
-        job_result = await db[schema.JOBS].update_one(
-            {"question_key": key},
-            {"$setOnInsert": job},
-            upsert=True,
-        )
-        if job_result.upserted_id is not None:
+        if await db.upsert_job(job):
             stats["jobs_inserted"] += 1
 
     return stats
@@ -124,9 +115,9 @@ async def _main(args: argparse.Namespace) -> None:
         await seed(None, parsed.questions, dry_run=True)  # validates the dry-run path
         return
 
-    client = create_client(settings)
+    db = create_database(settings)
+    await db.open(wait=True)
     try:
-        db = get_database(client, settings)
         await schema.ensure_schema(db)
         stats = await seed(db, parsed.questions, dry_run=False)
         print(
@@ -135,7 +126,7 @@ async def _main(args: argparse.Namespace) -> None:
             f"Jobs: +{stats['jobs_inserted']} queued."
         )
     finally:
-        await client.close()
+        await db.close()
 
 
 def main() -> None:

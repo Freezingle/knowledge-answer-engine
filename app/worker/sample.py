@@ -1,4 +1,4 @@
-"""Generate one short and one long sample answer without touching MongoDB.
+"""Generate one short and one long sample answer without touching PostgreSQL.
 
 Usage::
 
@@ -23,8 +23,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-
-from bson import ObjectId
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -65,13 +63,13 @@ def _build_documents(
     settings,
     worker_id: str,
 ) -> dict[str, Any]:
-    """Mirror exactly what the seed and pipeline write to MongoDB."""
-    question_id = ObjectId()
+    """Mirror exactly what the seed and pipeline write to PostgreSQL."""
+    question_id = 1
     day = finished_at.strftime("%Y-%m-%d")
     priority = 0 if question.question_type == schema.QUESTION_TYPE_LONG else 1
 
     question_doc = {
-        "_id": question_id,
+        "id": question_id,
         "question_key": question.question_key,
         "section": question.section,
         "subject_no": question.subject_no,
@@ -87,7 +85,7 @@ def _build_documents(
         "updated_at": finished_at,
     }
     job_doc = {
-        "_id": ObjectId(),
+        "id": 1,
         "question_key": question.question_key,
         "question_id": question_id,
         "question_type": question.question_type,
@@ -103,7 +101,7 @@ def _build_documents(
         "finished_at": finished_at,
     }
     answer_doc = {
-        "_id": ObjectId(),
+        "id": 1,
         "question_key": question.question_key,
         "question_id": question_id,
         "question_type": question.question_type,
@@ -129,7 +127,7 @@ def _build_documents(
         "generated_at": finished_at,
     }
     counter_doc = {
-        "_id": f"{question.question_type}:{day}",
+        "id": f"{question.question_type}:{day}",
         "day": day,
         "category": question.question_type,
         "model": model,
@@ -141,14 +139,14 @@ def _build_documents(
         "created_at": finished_at,
     }
     plan_doc = {
-        "_id": schema.PLAN_DOC_ID,
+        "id": schema.PLAN_DOC_ID,
         "started_at": started_at,
         "deadline_at": started_at + timedelta(days=settings.answer_deadline_days),
         "deadline_days": settings.answer_deadline_days,
         "created_at": started_at,
     }
     worker_doc = {
-        "_id": worker_id,
+        "id": worker_id,
         "host": socket.gethostname(),
         "started_at": started_at,
         "last_seen_at": finished_at,
@@ -244,7 +242,7 @@ async def _generate_one(
         worker_id=worker_id,
     )
 
-    lines.append("--- documents that WOULD be stored (MongoDB docs) ---")
+    lines.append("--- rows that WOULD be stored (PostgreSQL rows) ---")
     for collection in (
         "questions",
         "jobs",
@@ -304,7 +302,7 @@ async def _main(args: argparse.Namespace) -> int:
     limits = category_limits(settings)
     lines = [
         "=" * 78,
-        "LOKSEWA AI - SAMPLE GENERATION REPORT (NO MONGODB WRITES)",
+        "LOKSEWA AI - SAMPLE GENERATION REPORT (NO DATABASE WRITES)",
         "=" * 78,
         f"generated_at: {datetime.now(UTC).isoformat()}",
         f"worker_id: {worker_id}",
@@ -339,7 +337,7 @@ async def _main(args: argparse.Namespace) -> int:
         [
             "=" * 78,
             f"RESULT: {'OK' if ok else 'FAILED'}",
-            "This report was produced without connecting to MongoDB.",
+            "This report was produced without connecting to PostgreSQL.",
             "=" * 78,
         ]
     )
